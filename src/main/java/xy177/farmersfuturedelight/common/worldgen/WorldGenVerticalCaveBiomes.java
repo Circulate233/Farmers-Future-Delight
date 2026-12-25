@@ -54,9 +54,7 @@ import xy177.farmersfuturedelight.core.FFDHeightHooks;
 import javax.annotation.Nullable;
 import java.util.Base64;
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
@@ -64,7 +62,6 @@ public final class WorldGenVerticalCaveBiomes {
     private static final Logger LOGGER = LogManager.getLogger("FFD Large Dripstone Trace");
     private static final boolean TRACE_LARGE_DRIPSTONE =
             Boolean.getBoolean("ffd.worldgen.traceLargeDripstone");
-    private static final EnumFacing[] DIRECTIONS = EnumFacing.values();
     private static final EnumFacing[] LICHEN_DIRECTIONS = createLichenDirections();
     private static final EnumFacing[] SCULK_VEIN_DIRECTIONS = {EnumFacing.UP, EnumFacing.DOWN,
             EnumFacing.NORTH, EnumFacing.EAST, EnumFacing.SOUTH, EnumFacing.WEST};
@@ -208,16 +205,17 @@ public final class WorldGenVerticalCaveBiomes {
     }
 
     public static BlockPos[] sculkMovementOffsets() {
-        List<BlockPos> offsets = new ObjectArrayList<>(18);
+        BlockPos[] offsets = new BlockPos[18];
+        int index = 0;
         for (int z = -1; z <= 1; z++) {
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
                     int distance = Math.abs(x) + Math.abs(y) + Math.abs(z);
-                    if (distance == 1 || distance == 2) offsets.add(new BlockPos(x, y, z));
+                    if (distance == 1 || distance == 2) offsets[index++] = new BlockPos(x, y, z);
                 }
             }
         }
-        return offsets.toArray(new BlockPos[0]);
+        return offsets;
     }
 
     public void applySculkPlacements(Access access, Long2ObjectOpenHashMap<IBlockState> placements) {
@@ -247,7 +245,7 @@ public final class WorldGenVerticalCaveBiomes {
                 if (!canSpreadSculkVeinInto(existing)) continue;
                 int mask = BlockSculkVein.mask(state);
                 int faces = BlockSculkVein.mask(existing);
-                for (EnumFacing face : DIRECTIONS) {
+                for (EnumFacing face : EnumFacing.VALUES) {
                     if ((mask & BlockSculkVein.bit(face)) == 0) continue;
                     BlockPos support = pos.offset(face);
                     int sx = support.getX(), sy = support.getY(), sz = support.getZ();
@@ -324,7 +322,7 @@ public final class WorldGenVerticalCaveBiomes {
             if (!addSculkVeinFace(access, blockX, blockY, blockZ, face, existing)) return false;
             if (random.nextFloat() < 1.0F) {
                 int faces = BlockSculkVein.mask(access.getState(blockX, blockY, blockZ));
-                EnumFacing[] spreadDirections = DIRECTIONS.clone();
+                EnumFacing[] spreadDirections = EnumFacing.VALUES.clone();
                 shuffle(spreadDirections, spreadDirections.length, random);
                 for (EnumFacing direction : spreadDirections) {
                     if (spreadSculkVein(access, blockX, blockY, blockZ, face, direction, faces)) break;
@@ -336,9 +334,9 @@ public final class WorldGenVerticalCaveBiomes {
     }
 
     public void spreadSculkVeins(SculkPlanningAccess access, int blockX, int blockY, int blockZ, int sourceFaces) {
-        for (EnumFacing startingFace : DIRECTIONS) {
+        for (EnumFacing startingFace : EnumFacing.VALUES) {
             if (sourceFaces >= 0 && (sourceFaces & BlockSculkVein.bit(startingFace)) == 0) continue;
-            for (EnumFacing direction : DIRECTIONS) {
+            for (EnumFacing direction : EnumFacing.VALUES) {
                 spreadSculkVein(access, blockX, blockY, blockZ, startingFace, direction, sourceFaces);
             }
         }
@@ -439,7 +437,7 @@ public final class WorldGenVerticalCaveBiomes {
         IBlockState state = access.getState(x, y, z);
         if (isSculkBehavior(state)) return true;
         if (!isPlantSpace(state)) return false;
-        for (EnumFacing direction : DIRECTIONS) {
+        for (EnumFacing direction : EnumFacing.VALUES) {
             int supportX = x + direction.getFrontOffsetX();
             int supportY = y + direction.getFrontOffsetY();
             int supportZ = z + direction.getFrontOffsetZ();
@@ -509,6 +507,9 @@ public final class WorldGenVerticalCaveBiomes {
         private final Long2ObjectOpenHashMap<IBlockState> changes = new Long2ObjectOpenHashMap<>();
         private final Long2ObjectOpenHashMap<IBlockState> base = new Long2ObjectOpenHashMap<>();
         private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        private final BlockPos[] movementOffsets = new BlockPos[SCULK_MOVEMENT_OFFSETS.length];
+        private final EnumFacing[] supportFaces = new EnumFacing[EnumFacing.VALUES.length];
+        private final BlockPos.MutableBlockPos movementTarget = new BlockPos.MutableBlockPos();
 
         private SculkPlanningAccess(Access terrain) {
             this.terrain = terrain;
@@ -605,7 +606,7 @@ public final class WorldGenVerticalCaveBiomes {
     public boolean hasSculkSubstrateAccess(SculkPlanningAccess access, BlockPos pos) {
         IBlockState state = access.getState(pos.getX(), pos.getY(), pos.getZ());
         int faces = BlockSculkVein.mask(state);
-        for (EnumFacing face : DIRECTIONS) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if ((faces & BlockSculkVein.bit(face)) == 0) continue;
             int supportX = pos.getX() + face.getFrontOffsetX();
             int supportY = pos.getY() + face.getFrontOffsetY();
@@ -621,7 +622,7 @@ public final class WorldGenVerticalCaveBiomes {
         IBlockState state = access.getState(x, y, z);
         int mask = BlockSculkVein.mask(state);
         int remaining = mask;
-        for (EnumFacing face : DIRECTIONS) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if ((remaining & BlockSculkVein.bit(face)) != 0
                     && access.getState(x + face.getFrontOffsetX(), y + face.getFrontOffsetY(),
                     z + face.getFrontOffsetZ()).getBlock() == FFDBlocks.SCULK) {
@@ -1101,7 +1102,7 @@ public final class WorldGenVerticalCaveBiomes {
 
     public void spreadLichen(Access access, int x, int y, int z,
                               EnumFacing sourceFace, Random random) {
-        EnumFacing[] directions = DIRECTIONS.clone();
+        EnumFacing[] directions = EnumFacing.VALUES.clone();
         shuffle(directions, directions.length, random);
         for (EnumFacing direction : directions) {
             if (direction.getAxis() == sourceFace.getAxis()) {
@@ -1357,10 +1358,7 @@ public final class WorldGenVerticalCaveBiomes {
         if (!FFDItems.isLushCaveEnabled() || !lushBlocks().hasCaveVines()) return;
         int offset = DeepCaves.isDeepCaves(world) ? DeepCaves.OFFSET : 0;
         int top = DeepCaves.isDeepCaves(world) ? DeepCaves.ROOF : FFDHeightHooks.maxYExclusive(world);
-        Random decorationRandom = decorationRandom(world.getSeed());
-        long seed = (chunk.x * 16L * (decorationRandom.nextLong() | 1L)
-                + chunk.z * 16L * (decorationRandom.nextLong() | 1L)) ^ world.getSeed();
-        Random random = decorationRandom(seed + LUSH_VINES_INDEX + 10000L * VEGETAL_DECORATION_STEP);
+        Random random = trialVineRandom(world.getSeed(), chunk.x, chunk.z);
         placeCaveVines(chunk.x, chunk.z, new Access() {
             private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
@@ -1406,6 +1404,18 @@ public final class WorldGenVerticalCaveBiomes {
                 return chunk.getHeightValue(x & 15, z & 15) - offset - 1;
             }
         }, random, true);
+    }
+
+    private static Random trialVineRandom(long seed, int x, int z) {
+        Random decoration = decorationRandom(seed);
+        long origin = (x * 16L * (decoration.nextLong() | 1L) + z * 16L * (decoration.nextLong() | 1L)) ^ seed;
+        return decorationRandom(origin + LUSH_VINES_INDEX + 10000L * VEGETAL_DECORATION_STEP);
+    }
+
+    public static void placeTrialCaveVines(long seed, int x, int z, Access access) {
+        if (FFDItems.isLushCaveEnabled() && lushBlocks().hasCaveVines()) {
+            placeCaveVines(x, z, access, trialVineRandom(seed, x, z), true);
+        }
     }
 
     public static Random decorationRandom(long seed) {
@@ -1921,13 +1931,13 @@ public final class WorldGenVerticalCaveBiomes {
             if (random.nextFloat() > 0.5F) {
                 continue;
             }
-            EnumFacing spread2 = DIRECTIONS[random.nextInt(DIRECTIONS.length)];
+            EnumFacing spread2 = EnumFacing.VALUES[random.nextInt(EnumFacing.VALUES.length)];
             int x3 = x2 + spread2.getDirectionVec().getX();
             int y3 = y2 + spread2.getDirectionVec().getY();
             int z3 = z2 + spread2.getDirectionVec().getZ();
             placeDripstoneBase(access, x3, y3, z3, sulfur);
             if (random.nextFloat() <= 0.5F) {
-                EnumFacing spread3 = DIRECTIONS[random.nextInt(DIRECTIONS.length)];
+                EnumFacing spread3 = EnumFacing.VALUES[random.nextInt(EnumFacing.VALUES.length)];
                 placeDripstoneBase(access, x3 + spread3.getDirectionVec().getX(), y3 + spread3.getDirectionVec().getY(),
                         z3 + spread3.getDirectionVec().getZ(), sulfur);
             }
@@ -2320,11 +2330,15 @@ public final class WorldGenVerticalCaveBiomes {
     }
 
     public static void shuffle(EnumFacing[] directions, int length, Random random) {
+        shuffleInPlace(directions, length, random);
+    }
+
+    private static <T> void shuffleInPlace(T[] values, int length, Random random) {
         for (int index = length; index > 1; index--) {
             int swap = random.nextInt(index);
-            EnumFacing value = directions[index - 1];
-            directions[index - 1] = directions[swap];
-            directions[swap] = value;
+            T value = values[index - 1];
+            values[index - 1] = values[swap];
+            values[swap] = value;
         }
     }
 
@@ -2659,7 +2673,7 @@ public final class WorldGenVerticalCaveBiomes {
             } else if (state.getBlock() == FFDBlocks.SCULK || previousFaces == 0) {
                 spreadSculkVeins(access, x, y, z, -1);
             } else if (isPlantSpace(state)) {
-                for (EnumFacing face : DIRECTIONS) {
+                for (EnumFacing face : EnumFacing.VALUES) {
                     if (previousFaces < 0) {
                         spreadSculkVeinFace(access, x, y, z, face, x, y, z);
                     } else if ((previousFaces & BlockSculkVein.bit(face)) != 0) {
@@ -2696,8 +2710,9 @@ public final class WorldGenVerticalCaveBiomes {
 
         public boolean replaceSculkSubstrate(SculkPlanningAccess access, int veinX, int veinY, int veinZ,
                                              int faces, Random random) {
-            EnumFacing[] supportFaces = DIRECTIONS.clone();
-            shuffle(supportFaces, supportFaces.length, random);
+            EnumFacing[] supportFaces = access.supportFaces;
+            System.arraycopy(EnumFacing.VALUES, 0, supportFaces, 0, supportFaces.length);
+            shuffleInPlace(supportFaces, supportFaces.length, random);
             for (EnumFacing face : supportFaces) {
                 if ((faces & BlockSculkVein.bit(face)) == 0) continue;
                 int supportX = veinX + face.getFrontOffsetX();
@@ -2707,7 +2722,7 @@ public final class WorldGenVerticalCaveBiomes {
                     || !isSculkSubstrate(access.getState(supportX, supportY, supportZ))) continue;
                 access.setState(supportX, supportY, supportZ, FFDBlocks.SCULK.getDefaultState());
                 spreadSculkVeins(access, supportX, supportY, supportZ, -1);
-                for (EnumFacing adjacent : DIRECTIONS) {
+                for (EnumFacing adjacent : EnumFacing.VALUES) {
                     if (adjacent != face.getOpposite()) {
                         dischargeSculkVein(access, supportX + adjacent.getFrontOffsetX(),
                             supportY + adjacent.getFrontOffsetY(), supportZ + adjacent.getFrontOffsetZ());
@@ -2766,8 +2781,9 @@ public final class WorldGenVerticalCaveBiomes {
         }
 
         public BlockPos movementTarget(SculkPlanningAccess access, int originX, int originZ, Random random) {
-            BlockPos[] offsets = SCULK_MOVEMENT_OFFSETS.clone();
-            Collections.shuffle(ObjectArrayList.wrap(offsets), random);
+            BlockPos[] offsets = access.movementOffsets;
+            System.arraycopy(SCULK_MOVEMENT_OFFSETS, 0, offsets, 0, offsets.length);
+            shuffleInPlace(offsets, offsets.length, random);
             BlockPos result = null;
             for (BlockPos offset : offsets) {
                 int targetX = x + offset.getX();
@@ -2779,7 +2795,7 @@ public final class WorldGenVerticalCaveBiomes {
                     || dx * dx + dz * dz > SCULK_PATCH_RADIUS * SCULK_PATCH_RADIUS
                     || !isSculkBehavior(access.getState(targetX, targetY, targetZ))
                     || !movementUnobstructed(access, x, y, z, offset)) continue;
-                result = new BlockPos(targetX, targetY, targetZ);
+                result = access.movementTarget.setPos(targetX, targetY, targetZ);
                 if (hasSculkSubstrateAccess(access, result)) break;
             }
             return result;

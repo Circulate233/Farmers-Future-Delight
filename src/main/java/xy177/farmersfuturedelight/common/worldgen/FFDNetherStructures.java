@@ -3,7 +3,7 @@ package xy177.farmersfuturedelight.common.worldgen;
 import java.util.Random;
 import java.util.Map;
 import java.util.WeakHashMap;
-import java.util.HashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.util.ResourceLocation;
@@ -30,11 +30,11 @@ import xy177.farmersfuturedelight.common.world.nether.NetherApiCompat;
 @Mod.EventBusSubscriber(modid = FarmerFutureDelight.MODID)
 public final class FFDNetherStructures {
     public static final String BASTION_NAME = "FFDBastionRemnant";
-    private static final int SPACING = 27;
-    private static final int SEPARATION = 4;
-    private static final int SALT = 30084232;
+    static final int SPACING = 27;
+    static final int SEPARATION = 4;
+    static final int SALT = 30084232;
     private static final Map<World, Bastion> BASTIONS = new WeakHashMap<>();
-    private static final Set<ResourceLocation> LOOT_TABLES = new HashSet<>();
+    private static final Set<ResourceLocation> LOOT_TABLES = new ObjectOpenHashSet<>();
 
     private FFDNetherStructures() {
     }
@@ -59,11 +59,8 @@ public final class FFDNetherStructures {
     }
 
     public static boolean candidate(World world, int chunkX, int chunkZ) {
-        int regionX = Math.floorDiv(chunkX, SPACING);
-        int regionZ = Math.floorDiv(chunkZ, SPACING);
-        Random random = new Random((long) regionX * 341873128712L + (long) regionZ * 132897987541L + world.getSeed() + SALT);
-        return regionX * SPACING + random.nextInt(SPACING - SEPARATION) == chunkX
-                && regionZ * SPACING + random.nextInt(SPACING - SEPARATION) == chunkZ;
+        return FFDSpacedStructure.placement(world.getSeed(), Math.floorDiv(chunkX, SPACING),
+                Math.floorDiv(chunkZ, SPACING), SPACING, SPACING - SEPARATION, SALT) == ChunkPos.asLong(chunkX, chunkZ);
     }
 
     public static int firstChoice(World world, int chunkX, int chunkZ) {
@@ -84,15 +81,26 @@ public final class FFDNetherStructures {
 
     public static MapGenNetherBridge fortress() { return new Fortress(); }
 
+    static boolean fortressChoice(World world, int x, int z) {
+        return !bastionsEnabled() || firstChoice(world, x, z) < 2 || !bastionBiome(world, x, z);
+    }
+
     public static MapGenStructure bastion() { return new Bastion(); }
 
+    static FFDStructurePlans.Rule layout(WorldServer world) {
+        return new Bastion().layout(world);
+    }
+
     public static void prepare(World world, int chunkX, int chunkZ) {
-        if (bastionsEnabled()) BASTIONS.computeIfAbsent(world, ignored -> new Bastion()).generate(world, chunkX, chunkZ, null);
+        if (FFDStructureQueries.binding(world, BASTION_NAME) == null && bastionsEnabled()) {
+            BASTIONS.computeIfAbsent(world, ignored -> new Bastion()).generate(world, chunkX, chunkZ, null);
+        }
     }
 
     public static void populate(World world, int chunkX, int chunkZ, Random random) {
-        if (bastionsEnabled()) BASTIONS.computeIfAbsent(world, ignored -> new Bastion())
-                .generateStructure(world, random, new ChunkPos(chunkX, chunkZ));
+        if (FFDStructureQueries.binding(world, BASTION_NAME) == null && bastionsEnabled()) {
+            BASTIONS.computeIfAbsent(world, ignored -> new Bastion()).generateStructure(world, random, new ChunkPos(chunkX, chunkZ));
+        }
     }
 
     public static boolean isBastion(String name) {
@@ -101,6 +109,8 @@ public final class FFDNetherStructures {
     }
 
     @Nullable public static BlockPos locate(World world, BlockPos pos, boolean unexplored) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, BASTION_NAME);
+        if (index != null) return index.locate(BASTION_NAME, "", pos, unexplored, 100);
         if (!generatesBastions(world)) return null;
         if (NetherApiCompat.isWorld(world)) {
             return ((WorldServer) world).getChunkProvider().chunkGenerator
@@ -110,6 +120,8 @@ public final class FFDNetherStructures {
     }
 
     public static boolean inside(World world, BlockPos pos) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, BASTION_NAME);
+        if (index != null) return index.inside(BASTION_NAME, "", pos, false);
         if (!generatesBastions(world)) return false;
         if (NetherApiCompat.isWorld(world)) {
             return ((WorldServer) world).getChunkProvider().chunkGenerator.isInsideStructure(world, BASTION_NAME, pos);
@@ -122,20 +134,38 @@ public final class FFDNetherStructures {
     @SubscribeEvent public static void unload(WorldEvent.Unload event) { BASTIONS.remove(event.getWorld()); }
 
     private static final class Fortress extends MapGenNetherBridge {
-        @Override protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
-            return candidate(world, chunkX, chunkZ) && (!bastionsEnabled() || firstChoice(world, chunkX, chunkZ) < 2
-                    || !bastionBiome(world, chunkX, chunkZ));
+        @Override public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+            return candidate(world, chunkX, chunkZ) && fortressChoice(world, chunkX, chunkZ);
         }
 
         @Override public BlockPos getNearestStructurePos(World level, BlockPos pos, boolean unexplored) {
+            FFDStructureQueries.Binding index = FFDStructureQueries.binding(level, FFDStructureQueries.FORTRESS);
+            if (index != null) return index.locate(FFDStructureQueries.FORTRESS, "", pos, unexplored, 100);
             world = level;
             return findNearestStructurePosBySpacing(level, this, pos, SPACING, SEPARATION, SALT, false, 100, unexplored);
         }
     }
 
     private static final class Bastion extends MapGenStructure {
+        private FFDStructurePlans.Rule layout(WorldServer level) {
+            world = level;
+            return new FFDStructurePlans.Rule(BASTION_NAME, range, SPACING, SPACING - SEPARATION, SALT,
+                    false, null, (plans, x, z) -> canSpawnStructureAtCoords(x, z), (x, z, seed) -> {
+                        rand.setSeed(seed);
+                        rand.nextInt();
+                        return (FFDJigsawStructureStart) getStructureStart(x, z);
+                    });
+        }
         @Override public String getStructureName() { return BASTION_NAME; }
-        @Override protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+        @Override public boolean isInsideStructure(BlockPos pos) {
+            FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, BASTION_NAME);
+            return index == null ? super.isInsideStructure(pos) : index.inside(BASTION_NAME, "", pos, false);
+        }
+        @Override public boolean isPositionInStructure(World level, BlockPos pos) {
+            FFDStructureQueries.Binding index = FFDStructureQueries.binding(level, BASTION_NAME);
+            return index == null ? super.isPositionInStructure(level, pos) : index.inside(BASTION_NAME, "", pos, true);
+        }
+        @Override public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
             return candidate(world, chunkX, chunkZ) && firstChoice(world, chunkX, chunkZ) >= 2 && bastionBiome(world, chunkX, chunkZ);
         }
         @Override protected StructureStart getStructureStart(int chunkX, int chunkZ) {
@@ -143,6 +173,8 @@ public final class FFDNetherStructures {
                     new ResourceLocation(FarmerFutureDelight.MODID, "bastion/starts"), 6, getStructureName(), 33, 80);
         }
         @Override public BlockPos getNearestStructurePos(World level, BlockPos pos, boolean unexplored) {
+            FFDStructureQueries.Binding index = FFDStructureQueries.binding(level, BASTION_NAME);
+            if (index != null) return index.locate(BASTION_NAME, "", pos, unexplored, 100);
             world = level;
             return findNearestStructurePosBySpacing(level, this, pos, SPACING, SEPARATION, SALT, false, 100, unexplored);
         }

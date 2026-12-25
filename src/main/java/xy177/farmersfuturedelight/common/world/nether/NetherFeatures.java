@@ -118,7 +118,7 @@ final class NetherFeatures {
                 BlockPos candidate = pos.add(horizontal.sample(random), vertical.sample(random), horizontal.sample(random));
                 if (!replace.test(context, candidate)) continue;
                 int neighbors = 0;
-                for (EnumFacing facing : EnumFacing.values()) {
+                for (EnumFacing facing : EnumFacing.VALUES) {
                     if (accepted.contains(context.get(candidate.offset(facing)).getBlock())) neighbors++;
                     if (neighbors > 1) break;
                 }
@@ -252,7 +252,7 @@ final class NetherFeatures {
         if (contents == null || block == contents.getBlock() || block == Blocks.BEDROCK || block == Blocks.NETHER_BRICK
                 || block == Blocks.NETHER_BRICK_FENCE || block == Blocks.NETHER_BRICK_STAIRS || block == Blocks.NETHER_WART
                 || block == Blocks.CHEST || block == Blocks.MOB_SPAWNER) return false;
-        for (EnumFacing facing : EnumFacing.values()) if ((context.get(pos.offset(facing)).getMaterial() == Material.AIR) != (facing == EnumFacing.UP)) return false;
+        for (EnumFacing facing : EnumFacing.VALUES) if ((context.get(pos.offset(facing)).getMaterial() == Material.AIR) != (facing == EnumFacing.UP)) return false;
         return true;
     }
 
@@ -288,7 +288,7 @@ final class NetherFeatures {
             if (current.getMaterial() != Material.AIR && !valid.contains(current.getBlock())) return;
             int rockCount = 0;
             int holeCount = 0;
-            for (EnumFacing facing : EnumFacing.values()) {
+            for (EnumFacing facing : EnumFacing.VALUES) {
                 if (facing == EnumFacing.UP) continue;
                 IBlockState state = context.get(pos.offset(facing));
                 if (valid.contains(state.getBlock())) rockCount++;

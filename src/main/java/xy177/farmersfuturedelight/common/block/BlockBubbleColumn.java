@@ -1,8 +1,8 @@
 package xy177.farmersfuturedelight.common.block;
 
 import com.google.common.base.Optional;
-import java.util.Collection;
-import java.util.Collections;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import java.util.Random;
 
 import net.minecraft.block.Block;
@@ -42,9 +42,11 @@ import xy177.farmersfuturedelight.common.registry.FFDSounds;
 public final class BlockBubbleColumn extends Block implements IWaterloggableBlock {
     public static final PropertyBool DRAG = PropertyBool.create("drag");
     private static final PropertyInteger SOURCE_LEVEL = new PropertyInteger(BlockLiquid.LEVEL.getName(), 0, 15) {
+        private final IntSet levels = IntSets.singleton(0);
+
         @Override
-        public Collection<Integer> getAllowedValues() {
-            return Collections.singleton(0);
+        public IntSet getAllowedValues() {
+            return levels;
         }
 
         @Override
@@ -259,7 +261,8 @@ public final class BlockBubbleColumn extends Block implements IWaterloggableBloc
     }
 
     public static void refreshFromChange(World world, BlockPos pos) {
-        if (world == null || world.isRemote || !FFDItems.isBlockRegistered(FFDBlocks.BUBBLE_COLUMN)) {
+        if (world == null || world.isRemote || !FFDItems.isBlockRegistered(FFDBlocks.BUBBLE_COLUMN)
+                || !world.isBlockLoaded(pos) || !world.isValid(pos)) {
             return;
         }
         IBlockState state = world.getBlockState(pos);
@@ -273,12 +276,14 @@ public final class BlockBubbleColumn extends Block implements IWaterloggableBloc
 
     public static void refreshColumn(World world, BlockPos start) {
         if (world == null || world.isRemote || !FFDItems.isBlockRegistered(FFDBlocks.BUBBLE_COLUMN)
-                || !world.isBlockLoaded(start)) {
+                || !world.isBlockLoaded(start) || world.isOutsideBuildHeight(start)) {
             return;
         }
-        Boolean drag = directionFromBelow(world.getBlockState(start.down()));
+        BlockPos below = start.down();
+        Boolean drag = world.isOutsideBuildHeight(below) ? null : directionFromBelow(world.getBlockState(below));
         BlockPos.MutableBlockPos current = new BlockPos.MutableBlockPos(start);
-        for (int checked = 0; checked < 1024 && world.isBlockLoaded(current); checked++) {
+        for (int checked = 0; checked < 1024 && world.isBlockLoaded(current)
+                && !world.isOutsideBuildHeight(current); checked++) {
             IBlockState state = world.getBlockState(current);
             if (drag == null) {
                 if (state.getBlock() != FFDBlocks.BUBBLE_COLUMN) {
@@ -328,6 +333,8 @@ public final class BlockBubbleColumn extends Block implements IWaterloggableBloc
 
     public static boolean isOpenAbove(World world, BlockPos pos) {
         BlockPos abovePos = pos.up();
+        if (world.isOutsideBuildHeight(abovePos)) return true;
+        if (!world.isBlockLoaded(abovePos)) return false;
         IBlockState above = world.getBlockState(abovePos);
         return above.getCollisionBoundingBox(world, abovePos) == NULL_AABB
                 && !above.getMaterial().isLiquid()

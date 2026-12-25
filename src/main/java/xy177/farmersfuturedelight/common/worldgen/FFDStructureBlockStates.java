@@ -53,6 +53,7 @@ import xy177.farmersfuturedelight.common.registry.FFDItems;
 import xy177.farmersfuturedelight.common.registry.FFDStoneDecor;
 
 final class FFDStructureBlockStates {
+    private static final BlockPlanks.EnumType[] WOOD_TYPES = BlockPlanks.EnumType.values();
     private FFDStructureBlockStates() {
     }
 
@@ -298,7 +299,7 @@ final class FFDStructureBlockStates {
     }
 
     public static IBlockState legacyWood(String path, Map<String, String> properties) {
-        for (BlockPlanks.EnumType wood : BlockPlanks.EnumType.values()) {
+        for (BlockPlanks.EnumType wood : WOOD_TYPES) {
             String prefix = wood.getName() + '_';
             if (!path.startsWith(prefix)) continue;
             switch (path.substring(prefix.length())) {

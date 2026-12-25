@@ -501,7 +501,7 @@ public final class FFDModernBiomeResolver {
         }
     }
 
-    public final class Sample {
+    public static final class Sample {
         public final double temperature;
         public final double humidity;
         public final double continentalness;
@@ -528,6 +528,29 @@ public final class FFDModernBiomeResolver {
 
         public String modernId() {
             return biome.id;
+        }
+
+        public void writeFrozen(java.io.DataOutput out) throws java.io.IOException {
+            out.writeUTF(biome.name());
+            out.writeInt(sampleX);
+            out.writeInt(sampleZ);
+            out.writeDouble(temperature);
+            out.writeDouble(humidity);
+            out.writeDouble(continentalness);
+            out.writeDouble(erosion);
+            out.writeDouble(weirdness);
+        }
+
+        public static Sample readFrozen(java.io.DataInput in) throws java.io.IOException {
+            ModernBiome biome = ModernBiome.valueOf(in.readUTF());
+            int x = in.readInt(), z = in.readInt();
+            double temperature = in.readDouble(), humidity = in.readDouble(), continentalness = in.readDouble();
+            double erosion = in.readDouble(), weirdness = in.readDouble();
+            if (!Double.isFinite(temperature) || !Double.isFinite(humidity) || !Double.isFinite(continentalness)
+                    || !Double.isFinite(erosion) || !Double.isFinite(weirdness)) {
+                throw new java.io.IOException("Non-finite surface climate");
+            }
+            return new Sample(temperature, humidity, continentalness, erosion, weirdness, biome, roleFor(biome), x, z);
         }
 
         public Biome fallbackBiome() {

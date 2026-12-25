@@ -63,7 +63,6 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     public static final PropertyBool SOUTH = PropertyBool.create("south");
 
     private static final int FACE_MASK = 0x3F;
-    private static final EnumFacing[] FACES = EnumFacing.values();
     private static final int WATER_BIT = 0x40;
     private static final AxisAlignedBB DOWN_AABB =
             new AxisAlignedBB(0.0D, 0.0D, 0.0D, 1.0D, 0.0625D, 1.0D);
@@ -281,7 +280,7 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
                 && canAttachTo(world, pos, preferred)) {
             return preferred;
         }
-        for (EnumFacing face : EnumFacing.values()) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if (face != preferred && (mask & faceBit(face)) == 0 && canAttachTo(world, pos, face)) {
                 return face;
             }
@@ -294,7 +293,11 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     }
 
     private static boolean isSupport(IBlockAccess world, BlockPos supportPos, EnumFacing supportFace) {
-        IBlockState support = world.getBlockState(supportPos);
+        return isSupport(world, supportPos, supportFace, world.getBlockState(supportPos));
+    }
+
+    private static boolean isSupport(IBlockAccess world, BlockPos supportPos, EnumFacing supportFace,
+                                     IBlockState support) {
         return support.isSideSolid(world, supportPos, supportFace)
                 || support.getBlockFaceShape(world, supportPos, supportFace) == BlockFaceShape.SOLID;
     }
@@ -335,29 +338,30 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
         refreshSupport(world, pos, facesToCheck, true, standard ? chunk : null);
     }
 
-    private static boolean loaded(World world, BlockPos pos, @Nullable Chunk chunk) {
-        return chunk != null && chunk.x == pos.getX() >> 4 && chunk.z == pos.getZ() >> 4 && chunk.isLoaded()
-            || world.isBlockLoaded(pos);
+    private static boolean local(@Nullable Chunk chunk, BlockPos pos) {
+        return chunk != null && chunk.x == pos.getX() >> 4 && chunk.z == pos.getZ() >> 4 && chunk.isLoaded();
     }
 
     private static void refreshSupport(World world, BlockPos pos, int facesToCheck, boolean generating,
                                        @Nullable Chunk chunk) {
-        if (world.isRemote || !loaded(world, pos, chunk)) {
-            return;
-        }
-        IBlockState state = world.getBlockState(pos);
+        boolean inChunk = local(chunk, pos);
+        if (world.isRemote || !inChunk && !world.isBlockLoaded(pos)) return;
+        IBlockState state = inChunk && !FFDHeightHooks.isOutsideBuildHeight(world, pos)
+                ? chunk.getBlockState(pos) : world.getBlockState(pos);
         if (!(state.getBlock() instanceof BlockGlowLichen)) {
             return;
         }
         int oldMask = getFaceMask(state);
         int validMask = oldMask;
-        for (EnumFacing face : FACES) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if ((validMask & facesToCheck & faceBit(face)) == 0) {
                 continue;
             }
             BlockPos supportPos = pos.offset(face);
+            boolean sameChunk = local(chunk, supportPos);
             if (FFDHeightHooks.isOutsideBuildHeight(world, supportPos)
-                || loaded(world, supportPos, chunk) && !isSupport(world, supportPos, face.getOpposite())) {
+                || (sameChunk || world.isBlockLoaded(supportPos)) && !isSupport(world, supportPos, face.getOpposite(),
+                        sameChunk ? chunk.getBlockState(supportPos) : world.getBlockState(supportPos))) {
                 validMask &= ~faceBit(face);
             }
         }
@@ -398,9 +402,9 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     }
 
     public static ObjectArrayList<EnumFacing> presentFaces(IBlockState state) {
-        ObjectArrayList<EnumFacing> faces = new ObjectArrayList<>(FACES.length);
+        ObjectArrayList<EnumFacing> faces = new ObjectArrayList<>(EnumFacing.VALUES.length);
         int mask = getFaceMask(state);
-        for (EnumFacing face : FACES) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if ((mask & faceBit(face)) != 0) {
                 faces.add(face);
             }
@@ -502,7 +506,7 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
         int sourceFaceCount = sourceFaces.size();
         for (int sourceFaceIndex = 0; sourceFaceIndex < sourceFaceCount; sourceFaceIndex++) {
             EnumFacing sourceFace = (EnumFacing) sourceFaceArray[sourceFaceIndex];
-            for (EnumFacing direction : EnumFacing.values()) {
+            for (EnumFacing direction : EnumFacing.VALUES) {
                 if (direction.getAxis() != sourceFace.getAxis()
                         && trySpread(world, pos, sourceFace, direction, false)) {
                     return true;
@@ -544,8 +548,8 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     }
 
     public static ObjectArrayList<EnumFacing> allFaces() {
-        ObjectArrayList<EnumFacing> faces = new ObjectArrayList<>(FACES.length);
-        Collections.addAll(faces, FACES);
+        ObjectArrayList<EnumFacing> faces = new ObjectArrayList<>(EnumFacing.VALUES.length);
+        Collections.addAll(faces, EnumFacing.VALUES);
         return faces;
     }
 
@@ -561,7 +565,7 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     @Override
     public IBlockState withRotation(IBlockState state, Rotation rotation) {
         int rotatedMask = 0;
-        for (EnumFacing face : EnumFacing.values()) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if (hasFace(state, face)) {
                 rotatedMask |= faceBit(rotate(face, rotation));
             }
@@ -572,7 +576,7 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     @Override
     public IBlockState withMirror(IBlockState state, Mirror mirror) {
         int mirroredMask = 0;
-        for (EnumFacing face : EnumFacing.values()) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if (hasFace(state, face)) {
                 mirroredMask |= faceBit(mirror(face, mirror));
             }
@@ -612,7 +616,7 @@ public class BlockGlowLichen extends Block implements IGrowable, IWaterloggableB
     @Override
     public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         AxisAlignedBB result = null;
-        for (EnumFacing face : EnumFacing.values()) {
+        for (EnumFacing face : EnumFacing.VALUES) {
             if (hasFace(state, face)) {
                 AxisAlignedBB faceBox = boxFor(face);
                 result = result == null ? faceBox : result.union(faceBox);

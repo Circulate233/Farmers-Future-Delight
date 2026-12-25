@@ -1,5 +1,6 @@
 package xy177.farmersfuturedelight.common.fluid;
 
+import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
@@ -32,18 +33,22 @@ import xy177.farmersfuturedelight.common.block.WaterloggedPlantFluid;
 import xy177.farmersfuturedelight.common.network.FFDNetwork;
 
 import javax.annotation.Nullable;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 public final class FFDStoredFluidStates {
     public static final String TAG = "FFDContainedStates";
-    private static final Map<World, Long2ObjectMap<Long2ObjectMap<NBTTagCompound>>> DATA = new WeakHashMap<>();
+    private static final Map<World, StoredChunks> DATA = new WeakHashMap<>();
     private static final Map<Chunk, Long2ObjectMap<NBTTagCompound>> UNLOADED = new WeakHashMap<>();
     private static final Map<World, LongOpenHashSet> DIRTY = new WeakHashMap<>();
     private static final Set<Block> RENDER_HOSTS = ConcurrentHashMap.newKeySet();
-    private static volatile boolean hasStoredEntries;
+    private static volatile ChunkIndex[] activeWorlds = new ChunkIndex[0];
 
     private FFDStoredFluidStates() {}
 
@@ -53,22 +58,100 @@ public final class FFDStoredFluidStates {
 
     @Nullable
     private static Long2ObjectMap<NBTTagCompound> entries(World world, long key) {
-        Long2ObjectMap<Long2ObjectMap<NBTTagCompound>> chunks = DATA.get(world);
-        return chunks == null ? null : chunks.get(key);
+        StoredChunks stored = DATA.get(world);
+        return stored == null ? null : stored.chunks.get(key);
     }
 
+    // All writes run under the class monitor. Only chunk membership is published to
+    // readers. A positive lookup still rechecks the live entry and host under the lock.
     private static void store(World world, long key, @Nullable Long2ObjectMap<NBTTagCompound> entries) {
+        StoredChunks stored = DATA.get(world);
         if (entries == null || entries.isEmpty()) {
-            Long2ObjectMap<Long2ObjectMap<NBTTagCompound>> chunks = DATA.get(world);
-            if (chunks == null) return;
-            chunks.remove(key);
-            if (chunks.isEmpty()) {
+            if (stored == null || stored.chunks.remove(key) == null) return;
+            if (stored.chunks.isEmpty()) {
                 DATA.remove(world);
-                hasStoredEntries = !DATA.isEmpty();
+                publishWorlds();
+            } else {
+                stored.index.update(key, false);
             }
         } else {
-            DATA.computeIfAbsent(world, ignored -> new Long2ObjectOpenHashMap<>()).put(key, entries);
-            hasStoredEntries = true;
+            boolean newWorld = stored == null;
+            if (newWorld) stored = new StoredChunks(world);
+            if (stored.chunks.put(key, entries) == null) stored.index.update(key, true);
+            if (newWorld) {
+                DATA.put(world, stored);
+                publishWorlds();
+            }
+        }
+    }
+
+    private static void publishWorlds() {
+        ArrayList<ChunkIndex> indexes = new ArrayList<>(DATA.size());
+        for (StoredChunks stored : DATA.values()) indexes.add(stored.index);
+        activeWorlds = indexes.toArray(new ChunkIndex[indexes.size()]);
+    }
+
+    private static boolean hasChunk(IBlockAccess access, BlockPos pos) {
+        if (activeWorlds.length == 0) return false;
+        World world = FFDFluidloggedData.resolveWorld(access);
+        return world != null && hasChunk(world, key(pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
+    private static boolean hasChunk(World world, long key) {
+        for (ChunkIndex index : activeWorlds) {
+            World owner = index.get();
+            if (owner != null && (owner == world || world.equals(owner))) return index.contains(key);
+        }
+        return false;
+    }
+
+    private static final class StoredChunks {
+        final Long2ObjectMap<Long2ObjectMap<NBTTagCompound>> chunks = new Long2ObjectOpenHashMap<>();
+        final ChunkIndex index;
+
+        StoredChunks(World world) {
+            index = new ChunkIndex(world);
+        }
+    }
+
+    // Do not retain the world, chunks or NBT from the published array. Each update
+    // replaces just one immutable bucket, with no boxing or allocation on misses.
+    private static final class ChunkIndex extends WeakReference<World> {
+        private static final int BUCKETS = 64;
+        private final AtomicReferenceArray<long[]> keys = new AtomicReferenceArray<>(BUCKETS);
+
+        ChunkIndex(World world) {
+            super(world);
+        }
+
+        boolean contains(long key) {
+            long[] bucket = keys.get((int) HashCommon.mix(key) & (BUCKETS - 1));
+            return bucket != null && Arrays.binarySearch(bucket, key) >= 0;
+        }
+
+        void update(long key, boolean add) {
+            int slot = (int) HashCommon.mix(key) & (BUCKETS - 1);
+            long[] bucket = keys.get(slot);
+            if (bucket == null) {
+                keys.set(slot, new long[] {key});
+                return;
+            }
+            int at = Arrays.binarySearch(bucket, key);
+            if (add) {
+                at = -at - 1;
+                long[] next = new long[bucket.length + 1];
+                System.arraycopy(bucket, 0, next, 0, at);
+                next[at] = key;
+                System.arraycopy(bucket, at, next, at + 1, bucket.length - at);
+                keys.set(slot, next);
+            } else if (bucket.length == 1) {
+                keys.set(slot, null);
+            } else {
+                long[] next = new long[bucket.length - 1];
+                System.arraycopy(bucket, 0, next, 0, at);
+                System.arraycopy(bucket, at + 1, next, at, bucket.length - at - 1);
+                keys.set(slot, next);
+            }
         }
     }
 
@@ -79,12 +162,12 @@ public final class FFDStoredFluidStates {
 
     @Nullable
     public static IBlockState get(IBlockAccess access, BlockPos pos, @Nullable IBlockState currentState) {
-        return hasStoredEntries ? getStoredState(access, pos, currentState) : null;
+        return hasChunk(access, pos) ? getStoredState(access, pos, currentState) : null;
     }
 
     @Nullable
     public static IBlockState getStoredState(IBlockAccess access, BlockPos pos) {
-        return getStoredState(access, pos, null);
+        return get(access, pos, null);
     }
 
     @Nullable
@@ -118,7 +201,7 @@ public final class FFDStoredFluidStates {
     }
 
     public static boolean has(IBlockAccess access, BlockPos pos, @Nullable IBlockState currentState) {
-        if (!hasStoredEntries) return false;
+        if (!hasChunk(access, pos)) return false;
         synchronized (FFDStoredFluidStates.class) {
             return matchingEntry(access, pos, currentState) != null;
         }
@@ -183,7 +266,7 @@ public final class FFDStoredFluidStates {
     }
 
     public static void remove(World world, BlockPos pos) {
-        if (hasStoredEntries) removeStored(world, pos);
+        if (hasChunk(world, pos)) removeStored(world, pos);
     }
 
     private static synchronized void removeStored(World world, BlockPos pos) {
@@ -233,10 +316,15 @@ public final class FFDStoredFluidStates {
         return result;
     }
 
-    public static synchronized void read(World world, int x, int z, NBTTagCompound root, boolean replace) {
+    public static void read(World world, int x, int z, NBTTagCompound root, boolean replace) {
+        NBTTagList list = root.getTagList("Entries", Constants.NBT.TAG_COMPOUND);
+        if (list.tagCount() == 0 && (!replace || !hasChunk(world, key(x, z)))) return;
+        readEntries(world, x, z, list, replace);
+    }
+
+    private static synchronized void readEntries(World world, int x, int z, NBTTagList list, boolean replace) {
         long key = key(x, z);
         Long2ObjectMap<NBTTagCompound> entries = replace ? null : entries(world, key);
-        NBTTagList list = root.getTagList("Entries", Constants.NBT.TAG_COMPOUND);
         for (int i = 0; i < list.tagCount(); i++) {
             NBTTagCompound entry = list.getCompoundTagAt(i);
             BlockPos pos = BlockPos.fromLong(entry.getLong("Pos"));
@@ -323,8 +411,7 @@ public final class FFDStoredFluidStates {
         World world = event.getWorld();
         synchronized (FFDFluidMigration.class) {
             synchronized (FFDStoredFluidStates.class) {
-                DATA.remove(world);
-                hasStoredEntries = !DATA.isEmpty();
+                if (DATA.remove(world) != null) publishWorlds();
                 DIRTY.remove(world);
                 UNLOADED.keySet().removeIf(chunk -> chunk.getWorld() == world);
             }

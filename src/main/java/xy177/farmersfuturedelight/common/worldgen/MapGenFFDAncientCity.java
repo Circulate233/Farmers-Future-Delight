@@ -2,7 +2,6 @@ package xy177.farmersfuturedelight.common.worldgen;
 
 import java.util.Map;
 import java.util.Optional;
-import java.util.Random;
 import java.util.WeakHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.util.ResourceLocation;
@@ -26,7 +25,7 @@ import xy177.farmersfuturedelight.core.FFDHeightHooks;
 @Mod.EventBusSubscriber(modid = FarmerFutureDelight.MODID)
 public final class MapGenFFDAncientCity extends FFDSpacedStructure {
     private static final Logger LOGGER = LogManager.getLogger("FFD Ancient City");
-    private static final String NAME = "FFDAncientCity";
+    private static final String NAME = FFDStructureQueries.ANCIENT_CITY;
     private static final ResourceLocation START_POOL = new ResourceLocation(FarmerFutureDelight.MODID, "ancient_city/city_center");
     private static final ResourceLocation ANCHOR = new ResourceLocation(FarmerFutureDelight.MODID, "city_anchor");
     private static final int SPACING = 24;
@@ -38,8 +37,9 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
     private static final Map<World, Optional<MapGenFFDAncientCity>> GENERATORS = new WeakHashMap<>();
     private boolean valid = true;
 
-    private MapGenFFDAncientCity() {
+    MapGenFFDAncientCity() {
         super(SPACING, SEPARATION, SALT);
+        structureMap = FFDStructureStarts.index(structureMap, false);
         range = (MAX_DISTANCE + 15) / 16 + 1;
     }
 
@@ -64,14 +64,15 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
     }
 
     public static void populate(World world, int chunkX, int chunkZ) {
+        if (FFDStructureQueries.binding(world, NAME) != null) return;
         MapGenFFDAncientCity generator = generator(world);
         if (generator == null) return;
         generator.generate(world, chunkX, chunkZ, null);
-        generator.generateStructure(world, new Random(world.getSeed() ^ (long) chunkX * 341873128712L
-                ^ (long) chunkZ * 132897987541L ^ SALT), new ChunkPos(chunkX, chunkZ));
+        generator.populateStarts(world, chunkX, chunkZ);
     }
 
     static int addTerrain(World world, int chunkX, int chunkZ, FFDStructureBeard.Builder builder) {
+        if (FFDStructureQueries.binding(world, NAME) != null) return -1;
         MapGenFFDAncientCity generator = generator(world);
         if (generator == null) return -1;
         generator.collectTerrain(world, chunkX, chunkZ, builder);
@@ -79,6 +80,7 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
     }
 
     public static FFDStructureBeard deepCavesTerrain(World world, int chunkX, int chunkZ) {
+        if (FFDStructureQueries.binding(world, NAME) != null) return FFDStructureBeard.EMPTY;
         MapGenFFDAncientCity generator = generator(world);
         if (generator == null) return FFDStructureBeard.EMPTY;
         FFDStructureBeard.Builder builder = new FFDStructureBeard.Builder(chunkX, chunkZ, 0, DeepCaves.ROOF);
@@ -88,12 +90,8 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
 
     public void collectTerrain(World world, int chunkX, int chunkZ, FFDStructureBeard.Builder builder) {
         generate(world, chunkX, chunkZ, null);
-        for (int nearbyX = chunkX - range; nearbyX <= chunkX + range; nearbyX++) {
-            for (int nearbyZ = chunkZ - range; nearbyZ <= chunkZ + range; nearbyZ++) {
-                StructureStart start = structureMap.get(ChunkPos.asLong(nearbyX, nearbyZ));
-                if (start instanceof FFDJigsawStructureStart) ((FFDJigsawStructureStart) start).addTerrain(builder, true);
-            }
-        }
+        FFDStructureStarts.addTerrain(structureMap, chunkX, chunkZ, range, false,
+                builder, FFDStructureBeard.Adjustment.BOX);
     }
 
     @Nullable
@@ -103,11 +101,15 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
 
     @Nullable
     static BlockPos locate(World world, BlockPos position, boolean unexplored, int radius) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.locate(NAME, "", position, unexplored, radius);
         MapGenFFDAncientCity generator = generator(world);
         return generator == null ? null : generator.findNearest(world, position, unexplored, radius);
     }
 
     public static boolean inside(World world, BlockPos position) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.inside(NAME, "", position, false);
         MapGenFFDAncientCity generator = generator(world);
         if (generator == null) return false;
         generator.generate(world, position.getX() >> 4, position.getZ() >> 4, null);
@@ -132,6 +134,8 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
 
     @Nullable
     public BlockPos findNearest(World world, BlockPos position, boolean unexplored, int radius) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.locate(NAME, "", position, unexplored, radius);
         if (!valid) return null;
         this.world = world;
         BlockPos found = findNearestStructurePosBySpacing(world, this, position, SPACING, SEPARATION, SALT,
@@ -145,7 +149,7 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
     }
 
     @Override
-    protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+    public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
         return valid && isRegionCandidate(chunkX, chunkZ)
                 && FFDVerticalBiomeManager.isBiome(world, anchor(world, chunkX, chunkZ), FFDVerticalBiome.DEEP_DARK);
     }
@@ -156,10 +160,16 @@ public final class MapGenFFDAncientCity extends FFDSpacedStructure {
             return new FFDJigsawStructureStart((WorldServer) world, rand, chunkX, chunkZ, START_POOL, ANCHOR,
                     DEPTH, NAME, anchor(world, chunkX, chunkZ).getY(), MAX_DISTANCE);
         } catch (IllegalArgumentException invalidTemplate) {
+            if (planning) throw invalidTemplate;
             valid = false;
             LOGGER.error("Cannot generate {} with template pool {}", NAME, START_POOL, invalidTemplate);
             return new FFDJigsawStructureStart();
         }
+    }
+
+    @Override
+    boolean eligible(FFDStructurePlans plans, int x, int z) {
+        return plans.deepDark(x << 4, anchor(world, x, z).getY(), z << 4);
     }
 
     public static BlockPos anchor(World world, int chunkX, int chunkZ) {

@@ -16,7 +16,6 @@ import net.minecraft.client.renderer.color.IBlockColor;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.audio.SoundManager;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiChat;
 import net.minecraft.client.gui.GuiGameOver;
@@ -68,7 +67,6 @@ import net.minecraftforge.client.model.ModelLoaderRegistry;
 import net.minecraftforge.event.entity.EntityJoinWorldEvent;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -119,7 +117,6 @@ import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiome;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeManager;
 import xy177.farmersfuturedelight.common.world.nether.NetherApiCompat;
 import xy177.farmersfuturedelight.core.FFDCoreCompat;
-import xy177.farmersfuturedelight.core.FFDHeightHooks;
 
 @Mod.EventBusSubscriber(modid = FarmerFutureDelight.MODID, value = Side.CLIENT)
 public final class ClientEventHandler {
@@ -165,8 +162,7 @@ public final class ClientEventHandler {
     @SubscribeEvent
     public static void adjustHoneyDripAttenuation(PlaySoundSourceEvent event) {
         if (FFDSounds.BEEHIVE_DRIP.getSoundName().equals(event.getSound().getSoundLocation())) {
-            paulscode.sound.SoundSystem system = ObfuscationReflectionHelper.getPrivateValue(
-                    SoundManager.class, event.getManager(), "field_148620_e");
+            paulscode.sound.SoundSystem system = event.getManager().sndSystem;
             if (system != null) {
                 system.setDistOrRoll(event.getUuid(), 8.0F * Math.max(1.0F, event.getSound().getVolume()));
             }
@@ -274,8 +270,7 @@ public final class ClientEventHandler {
             return;
         }
         GuiEditSign screen = (GuiEditSign) event.getGui();
-        net.minecraft.tileentity.TileEntitySign sign = ObfuscationReflectionHelper.getPrivateValue(
-                GuiEditSign.class, screen, "field_146848_f");
+        net.minecraft.tileentity.TileEntitySign sign = screen.tileSign;
         if (sign != null) {
             event.setGui(new GuiSignEditor(sign,
                     FFDSignText.isBackSide(sign, Minecraft.getMinecraft().player)));
@@ -291,16 +286,8 @@ public final class ClientEventHandler {
         net.minecraft.client.gui.GuiScreenBook screen =
                 (net.minecraft.client.gui.GuiScreenBook) event.getGui();
         try {
-            boolean writable = net.minecraftforge.fml.common.ObfuscationReflectionHelper.getPrivateValue(
-                    net.minecraft.client.gui.GuiScreenBook.class, screen, "field_146475_i");
-            net.minecraft.item.ItemStack book =
-                    net.minecraftforge.fml.common.ObfuscationReflectionHelper.getPrivateValue(
-                            net.minecraft.client.gui.GuiScreenBook.class, screen, "field_146474_h");
-            net.minecraft.entity.player.EntityPlayer player =
-                    net.minecraftforge.fml.common.ObfuscationReflectionHelper.getPrivateValue(
-                            net.minecraft.client.gui.GuiScreenBook.class, screen, "field_146468_g");
-            if (writable && book.getItem() == net.minecraft.init.Items.WRITABLE_BOOK) {
-                event.setGui(new GuiWritableBookEditor(player, book));
+            if (screen.bookIsUnsigned && screen.book.getItem() == net.minecraft.init.Items.WRITABLE_BOOK) {
+                event.setGui(new GuiWritableBookEditor(screen.editingPlayer, screen.book));
             }
         } catch (RuntimeException exception) {
             org.apache.logging.log4j.LogManager.getLogger("FFD Client")
@@ -588,9 +575,7 @@ public final class ClientEventHandler {
             BlockColors blockColors = event.getBlockColors();
             Map<net.minecraft.block.Block, IBlockColor> originalHandlers =
                     new IdentityHashMap<>();
-            Map<IRegistryDelegate<net.minecraft.block.Block>, IBlockColor> handlers =
-                    ObfuscationReflectionHelper.getPrivateValue(BlockColors.class, blockColors,
-                            "blockColorMap", "field_186725_a");
+            Map<IRegistryDelegate<net.minecraft.block.Block>, IBlockColor> handlers = blockColors.blockColorMap;
             for (net.minecraft.block.Block block : registered) {
                 IBlockColor original = handlers.get(block.delegate);
                 if (original != null) {
@@ -912,8 +897,7 @@ public final class ClientEventHandler {
             return;
         }
 
-        Timer timer = ObfuscationReflectionHelper.getPrivateValue(Minecraft.class,
-                Minecraft.getMinecraft(), "timer", "field_71428_T");
+        Timer timer = Minecraft.getMinecraft().timer;
         scopeScale += (1.125F - scopeScale)
                 * MathHelper.clamp(0.5F * timer.elapsedPartialTicks, 0.0F, 1.0F);
         if (resolution == null) resolution = new ScaledResolution(Minecraft.getMinecraft());

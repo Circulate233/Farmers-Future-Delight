@@ -32,6 +32,7 @@ import xy177.farmersfuturedelight.common.world.nether.NetherApiCompat;
 import xy177.farmersfuturedelight.common.world.nether.NetherBiomeSource;
 import xy177.farmersfuturedelight.common.world.nether.NetherGeneration;
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernWorldgenData;
+import xy177.farmersfuturedelight.common.worldgen.FFDStructureActors;
 import xy177.farmersfuturedelight.core.FFDHeightHooks;
 
 import java.util.Iterator;
@@ -48,6 +49,7 @@ public final class FFDVerticalBiomeManager {
     private static final Map<World, WorldState> WORLD_DATA = new WeakHashMap<>();
     private static WorldState recentClient;
     private static WorldState recentServer;
+    private static long nextRevision;
     private static final Map<Chunk, FFDVerticalBiomeData> UNLOADED_DATA = new WeakHashMap<>();
 
     public static void put(World world, int chunkX, int chunkZ,
@@ -87,6 +89,7 @@ public final class FFDVerticalBiomeManager {
     }
 
     public static FFDVerticalBiome getBiome(World world, BlockPos pos) {
+        if (world instanceof FFDStructureActors.Habitat) return ((FFDStructureActors.Habitat) world).verticalBiome(pos);
         if (FFDHeightHooks.isExtended(world) && !world.isRemote
                 && !(world.provider instanceof WorldProviderHell) && !DeepCaves.isDeepCaves(world)) {
             synchronized (LOCK) {
@@ -100,7 +103,7 @@ public final class FFDVerticalBiomeManager {
                     FFDVerticalBiome biome = FFDVerticalBiomeZoomer.getBiome(state.zoomSeed(world),
                             pos.getX(), pos.getY(), pos.getZ(), state);
                     if (biome != null) {
-                        return biome.caveGeneration() > 0 && !owner.supports(biome) ? owner.get(pos) : biome;
+                        return attachedBiome(owner, biome, pos.getX(), pos.getY(), pos.getZ());
                     }
                 }
             }
@@ -108,6 +111,22 @@ public final class FFDVerticalBiomeManager {
         }
         ResourceLocation override = getOverride(world, pos);
         return override == null ? getNaturalBiome(world, pos) : FFDVerticalBiome.byRegistryName(override);
+    }
+
+    public static FFDVerticalBiome resolveOverworldSnapshot(long zoomSeed, FFDVerticalBiomeData owner,
+            FFDVerticalBiomeZoomer.Source frozenNoise, int x, int y, int z) {
+        if (owner == null) throw new IllegalStateException("Missing owning vertical biome snapshot");
+        if (y >= FFDModernWorldgenData.MIN_Y && y < FFDModernWorldgenData.MIN_Y + FFDModernWorldgenData.HEIGHT) {
+            ResourceLocation override = owner.getOverride(x, y, z);
+            if (override != null) return FFDVerticalBiome.byRegistryName(override);
+        }
+        FFDVerticalBiome biome = FFDVerticalBiomeZoomer.getBiome(zoomSeed, x, y, z, frozenNoise);
+        if (biome == null) throw new IllegalStateException("Missing neighboring vertical biome snapshot");
+        return attachedBiome(owner, biome, x, y, z);
+    }
+
+    private static FFDVerticalBiome attachedBiome(FFDVerticalBiomeData owner, FFDVerticalBiome biome, int x, int y, int z) {
+        return biome.caveGeneration() > 0 && !owner.supports(biome) ? owner.get(x, y, z) : biome;
     }
 
     public static int setBiomes(WorldServer world, Map<BlockPos, ResourceLocation> updates) {
@@ -359,6 +378,13 @@ public final class FFDVerticalBiomeManager {
         }
     }
 
+    public static long revision(World world) {
+        synchronized (LOCK) {
+            WorldState state = stateLocked(world, false);
+            return state == null ? 0L : state.recentData == null ? Long.MIN_VALUE : state.revision;
+        }
+    }
+
     public static boolean hasMountainCandidates(World world, int chunkX, int chunkZ) {
         synchronized (LOCK) {
             WorldState state = stateLocked(world, false);
@@ -458,6 +484,7 @@ public final class FFDVerticalBiomeManager {
         private final long[] recentKeys = new long[16];
         private FFDVerticalBiomeData[] recentData = new FFDVerticalBiomeData[16];
         private FFDVerticalBiomeSampler sampler;
+        private long revision;
         private boolean hasZoomSeed;
         private long zoomSeed;
 
@@ -488,6 +515,7 @@ public final class FFDVerticalBiomeManager {
         }
 
         private void put(long key, FFDVerticalBiomeData data) {
+            revision = ++nextRevision;
             chunks().put(key, data);
             if (recentData != null) {
                 int slot = slot(key);
@@ -497,6 +525,7 @@ public final class FFDVerticalBiomeManager {
         }
 
         private FFDVerticalBiomeData remove(long key) {
+            revision = ++nextRevision;
             int slot = slot(key);
             if (recentData != null && recentKeys[slot] == key) recentData[slot] = null;
             return chunks.remove(key);

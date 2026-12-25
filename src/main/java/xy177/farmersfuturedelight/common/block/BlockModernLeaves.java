@@ -173,7 +173,7 @@ public class BlockModernLeaves extends BlockLeaves implements IWaterloggableBloc
             int layerSize = frontier.size();
             for (int index = 0; index < layerSize; index++) {
                 BlockPos pos = frontier.removeFirst();
-                for (EnumFacing facing : EnumFacing.values()) {
+                for (EnumFacing facing : EnumFacing.VALUES) {
                     BlockPos adjacent = pos.offset(facing);
                     if (!visited.add(adjacent)) {
                         continue;

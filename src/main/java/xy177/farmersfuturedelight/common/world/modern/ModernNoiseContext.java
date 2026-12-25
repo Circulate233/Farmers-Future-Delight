@@ -6,6 +6,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.Chunk;
 import xy177.farmersfuturedelight.api.biome.VerticalBiomeDefinition.Stage;
 import xy177.farmersfuturedelight.common.FFDConfig;
+import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeSampler;
 import xy177.farmersfuturedelight.common.world.noise.FFDXoroshiroRandom;
 import xy177.farmersfuturedelight.common.world.terrain.FFDDensityFunction;
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernAquifer;
@@ -18,17 +19,19 @@ public final class ModernNoiseContext {
     final WorldGenModernOreVeins veins;
     private final long seed;
     final boolean deepCaves;
+    final boolean extended;
     private final FFDModernStoneProvider stones;
     final ModernGenerationCache cache;
     private ModernTerrainPipeline pipeline;
     private ModernTerrainPipeline previewPipeline;
+    private FFDVerticalBiomeSampler verticalSampler;
     private final FFDDensityFunction[] fields;
     private final FFDXoroshiroRandom.PositionalFactory deepslateRandom;
     private final IBlockState deepslate;
     final int transitionMinimum;
     final int transitionMaximum;
     private final FFDXoroshiroRandom.PositionalFactory bedrockRandom;
-    private final Long2ObjectLinkedOpenHashMap<double[]> nodes = new Long2ObjectLinkedOpenHashMap<>(32768);
+    private Long2ObjectLinkedOpenHashMap<double[]> nodes;
 
     public ModernNoiseContext(long seed, FFDModernStoneProvider stones) {
         this(seed, stones, new ModernGenerationCache(), false);
@@ -36,10 +39,16 @@ public final class ModernNoiseContext {
 
     ModernNoiseContext(long seed, FFDModernStoneProvider stones, ModernGenerationCache cache,
                        boolean deepCaves) {
+        this(seed, stones, cache, deepCaves, false);
+    }
+
+    ModernNoiseContext(long seed, FFDModernStoneProvider stones, ModernGenerationCache cache,
+                       boolean deepCaves, boolean extended) {
         this.seed = seed;
         this.stones = stones;
         this.cache = cache;
         this.deepCaves = deepCaves;
+        this.extended = extended;
         data = new FFDModernWorldgenData(seed, 32768);
         veins = new WorldGenModernOreVeins(data, stones);
         FFDModernWorldgenData.FinalDensityComponents components = data.finalDensityComponents();
@@ -53,6 +62,7 @@ public final class ModernNoiseContext {
     }
 
     double[] node(int blockX, int blockY, int blockZ) {
+        if (nodes == null) nodes = new Long2ObjectLinkedOpenHashMap<>(32768);
         long gridX = Math.floorDiv(blockX, FFDModernWorldgenData.CELL_WIDTH) & 0x1FFFFFFL;
         long gridZ = Math.floorDiv(blockZ, FFDModernWorldgenData.CELL_WIDTH) & 0x1FFFFFFL;
         long gridY = Math.floorDiv(blockY - FFDModernWorldgenData.MIN_Y, FFDModernWorldgenData.CELL_HEIGHT) & 0x3FL;
@@ -80,18 +90,26 @@ public final class ModernNoiseContext {
         return cache.neighborNoise(this, chunkX, chunkZ);
     }
 
+    ModernTerrainPipeline pipeline() {
+        if (pipeline == null) pipeline = new ModernTerrainPipeline(seed, this, stones);
+        return pipeline;
+    }
+
+    FFDVerticalBiomeSampler verticalSampler() {
+        if (verticalSampler == null) verticalSampler = cache.verticalBiomeSampler(data);
+        return verticalSampler;
+    }
+
     void finish(ModernProtoChunk prepared, ModernGenerationInput input, boolean skylight,
                 FFDChunkLoadProgress progress, int progressIndex, boolean pauseForStructureDecoration) {
-        if (pipeline == null) pipeline = new ModernTerrainPipeline(seed, this, stones);
-        pipeline.finish(prepared, input, skylight, progress, progressIndex, pauseForStructureDecoration, false);
+        pipeline().finish(prepared, input, skylight, progress, progressIndex, pauseForStructureDecoration, false);
     }
 
     void finishStructureDecoration(ModernProtoChunk prepared, Chunk target,
                                    boolean skylight, FFDChunkLoadProgress progress) {
-        if (pipeline == null) pipeline = new ModernTerrainPipeline(seed, this, stones);
         ModernGenerationInput input = prepared.decorationTerrain.input;
         int progressIndex = progress == null ? -1 : progress.index(input.chunkX, input.chunkZ);
-        pipeline.finishStructureDecoration(prepared, target, skylight, progress, progressIndex);
+        pipeline().finishStructureDecoration(prepared, target, skylight, progress, progressIndex);
     }
 
     DecorationTerrainSnapshots.Terrain prepareDecorationPreview(ModernProtoChunk prepared, ModernGenerationInput input,

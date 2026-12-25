@@ -59,7 +59,6 @@ import net.minecraft.item.ItemWritableBook;
 import net.minecraft.item.ItemWrittenBook;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
-import net.minecraft.network.datasync.DataParameter;
 import net.minecraft.pathfinding.Path;
 import net.minecraft.pathfinding.PathNavigate;
 import net.minecraft.pathfinding.PathNavigateFlying;
@@ -93,7 +92,6 @@ import net.minecraft.world.storage.loot.LootContext;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.fluids.Fluid;
-import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import xy177.farmersfuturedelight.api.IWaterloggableBlock;
@@ -102,6 +100,7 @@ import xy177.farmersfuturedelight.common.FFDCompat;
 import xy177.farmersfuturedelight.common.FFDConfig;
 import xy177.farmersfuturedelight.common.FFDEntityLootTables;
 import xy177.farmersfuturedelight.common.FFDPowderSnowEvents;
+import xy177.farmersfuturedelight.common.FFDTrapdoorPower;
 import xy177.farmersfuturedelight.common.block.BlockAbstractCandle;
 import xy177.farmersfuturedelight.common.block.BlockLightningRod;
 import xy177.farmersfuturedelight.common.block.BlockNoFacePumpkin;
@@ -132,8 +131,6 @@ import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeManager;
 import xy177.farmersfuturedelight.common.world.modern.ModernGenerationLifecycle;
 import xy177.farmersfuturedelight.common.world.modern.ModernLightAccess;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -160,11 +157,7 @@ public final class FFDGameplayHooks {
     private static final Set<Entity> SWEET_BERRY_SLOWDOWN =
         Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
     private static final DamageSource SWEET_BERRY_DAMAGE = new DamageSource("sweetBerryBush");
-    private static Method shulkerTeleportMethod;
-    private static DataParameter<Byte> entityFlags;
-    private static boolean entityFlagsResolved;
     private static Block blockFlowerChorus;
-    private static final ThreadLocal<FFDSpawnGroupData> NATURAL_SPAWN_GROUP = new ThreadLocal<>();
 
     private FFDGameplayHooks() {
     }
@@ -259,19 +252,13 @@ public final class FFDGameplayHooks {
     }
 
     public static IEntityLivingData prepareNaturalSpawnGroupData(IEntityLivingData data) {
-        FFDSpawnGroupData group = data instanceof FFDSpawnGroupData
-                ? (FFDSpawnGroupData) data : new FFDSpawnGroupData(data);
-        NATURAL_SPAWN_GROUP.set(group);
-        return group.delegate;
+        return data instanceof FFDSpawnGroupData ? ((FFDSpawnGroupData) data).delegate : data;
     }
 
     public static IEntityLivingData finishNaturalSpawn(EntityLiving entity,
-                                                        IEntityLivingData data) {
-        FFDSpawnGroupData group = NATURAL_SPAWN_GROUP.get();
-        NATURAL_SPAWN_GROUP.remove();
-        if (group == null) {
-            return data;
-        }
+                                                        IEntityLivingData data, IEntityLivingData previous) {
+        FFDSpawnGroupData group = previous instanceof FFDSpawnGroupData
+                ? (FFDSpawnGroupData) previous : new FFDSpawnGroupData();
         group.delegate = data;
         if (entity instanceof EntityDrowned) {
             ((EntityDrowned) entity).trySpawnNautilusMount(false);
@@ -323,9 +310,6 @@ public final class FFDGameplayHooks {
         private int groupSize;
         private boolean triedCamelHusk;
 
-        private FFDSpawnGroupData(IEntityLivingData delegate) {
-            this.delegate = delegate;
-        }
     }
 
     public static boolean holdClimbingPosition(boolean sneaking, EntityLivingBase entity) {
@@ -769,14 +753,12 @@ public final class FFDGameplayHooks {
                     ? 7.0F / 15.0F : 0.0F);
         }
         if (FFDItems.isCrimsonEnabled() && Blocks.NETHER_WART_BLOCK != null) {
-            ObfuscationReflectionHelper.setPrivateValue(Block.class, Blocks.NETHER_WART_BLOCK,
-                    FFDSounds.WART_BLOCK, "blockSoundType", "field_149762_H");
+            modernSound(Blocks.NETHER_WART_BLOCK, FFDSounds.WART_BLOCK);
         }
     }
 
     public static void modernSound(Block block, SoundType sound) {
-        ObfuscationReflectionHelper.setPrivateValue(Block.class, block, sound,
-                "blockSoundType", "field_149762_H");
+        block.blockSoundType = sound;
     }
 
     public static boolean canTickGrass(boolean areaLoaded, World world, BlockPos pos) {
@@ -1394,8 +1376,7 @@ public final class FFDGameplayHooks {
     public static void updateNetheriteItemFireImmunity(EntityItem item) {
         if (isNetheriteItemEntity(item)) {
             if (!item.isImmuneToFire()) {
-                ObfuscationReflectionHelper.setPrivateValue(Entity.class, item, true,
-                        "field_70178_ae", "isImmuneToFire");
+                item.isImmuneToFire = true;
             }
             item.extinguish();
         }
@@ -1472,8 +1453,7 @@ public final class FFDGameplayHooks {
                 || player.isSpectator()) {
             return false;
         }
-        DataParameter<Byte> flags = entityFlags();
-        return flags != null && (player.getDataManager().get(flags).byteValue() & 16) != 0;
+        return (player.getDataManager().get(Entity.FLAGS) & 16) != 0;
     }
 
     public static void updateSwimmingState(EntityPlayer player) {
@@ -1631,34 +1611,11 @@ public final class FFDGameplayHooks {
     }
 
     static void setEntityFlag(Entity entity, int mask, boolean enabled) {
-        DataParameter<Byte> flags = entityFlags();
-        if (flags == null) {
-            return;
-        }
-        byte value = entity.getDataManager().get(flags).byteValue();
+        byte value = entity.getDataManager().get(Entity.FLAGS);
         byte updated = (byte) (enabled ? value | mask : value & ~mask);
         if (value != updated) {
-            entity.getDataManager().set(flags, Byte.valueOf(updated));
+            entity.getDataManager().set(Entity.FLAGS, updated);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    public static DataParameter<Byte> entityFlags() {
-        if (entityFlagsResolved) {
-            return entityFlags;
-        }
-        entityFlagsResolved = true;
-        String[] names = {"FLAGS", "field_184240_ax"};
-        for (String name : names) {
-            try {
-                Field field = Entity.class.getDeclaredField(name);
-                field.setAccessible(true);
-                entityFlags = (DataParameter<Byte>) field.get(null);
-                break;
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
-        return entityFlags;
     }
 
     public static double powderSnowHorizontalMovementMultiplier(Entity entity, MoverType type) {
@@ -1750,23 +1707,9 @@ public final class FFDGameplayHooks {
     }
 
     public static boolean tryShulkerTeleport(EntityShulker shulker) {
-        if (shulkerTeleportMethod == null) {
-            String[] names = {"tryTeleportToNewPosition", "func_184689_o"};
-            for (String name : names) {
-                try {
-                    shulkerTeleportMethod = EntityShulker.class.getDeclaredMethod(name);
-                    shulkerTeleportMethod.setAccessible(true);
-                    break;
-                } catch (ReflectiveOperationException ignored) {
-                }
-            }
-        }
-        if (shulkerTeleportMethod == null) {
-            return false;
-        }
         try {
-            return Boolean.TRUE.equals(shulkerTeleportMethod.invoke(shulker));
-        } catch (ReflectiveOperationException ex) {
+            return shulker.tryTeleportToNewPosition();
+        } catch (RuntimeException exception) {
             return false;
         }
     }
@@ -1849,6 +1792,14 @@ public final class FFDGameplayHooks {
             }
         }
         return rods;
+    }
+
+    public static IBlockState onChunkBlockChanged(IBlockState previous, Chunk chunk, BlockPos pos, IBlockState next) {
+        if (previous == null) return null;
+        FFDTrapdoorPower.onBlockChanged(previous, chunk, pos, next);
+        IBlockState old = FFDStoredFluidStates.changed(previous, chunk, pos, next);
+        onLightningRodColumnChanged(old, chunk, pos);
+        return old;
     }
 
     public static void onLightningRodColumnChanged(IBlockState previous, Chunk chunk, BlockPos pos) {

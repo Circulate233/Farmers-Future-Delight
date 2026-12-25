@@ -1,11 +1,18 @@
 package xy177.farmersfuturedelight.common.worldgen;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+import java.util.function.IntSupplier;
+import javax.annotation.Nullable;
 import net.minecraft.block.BlockSilverfish;
 import net.minecraft.block.BlockStone;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.common.BiomeDictionary;
+import xy177.farmersfuturedelight.api.IntIntFunction;
 import xy177.farmersfuturedelight.common.FFDConfig;
 import xy177.farmersfuturedelight.common.registry.FFDBlocks;
 import xy177.farmersfuturedelight.common.registry.FFDDeepslateOreCompat;
@@ -27,17 +34,27 @@ public final class WorldGenModernOres {
     }
 
     public void generateChunk(int chunkX, int chunkZ, Access access) {
+        generateChunk(chunkX, chunkZ, access, null);
+    }
+
+    public void generateChunk(int chunkX, int chunkZ, Access access, @Nullable SurfacePlan plan) {
         int originRadius = originRadius();
+        if (plan != null && (plan.chunkX != chunkX || plan.chunkZ != chunkZ || plan.radius != originRadius
+                || plan.seed != worldSeed)) throw new IllegalArgumentException("Foreign ore surface plan");
         for (int originChunkX = chunkX - originRadius;
              originChunkX <= chunkX + originRadius; originChunkX++) {
             for (int originChunkZ = chunkZ - originRadius;
                  originChunkZ <= chunkZ + originRadius; originChunkZ++) {
-                generateFromOrigin(originChunkX, originChunkZ, access);
+                generateFromOrigin(originChunkX, originChunkZ, access, plan);
             }
         }
     }
 
     public void generateFromOrigin(int chunkX, int chunkZ, Access access) {
+        generateFromOrigin(chunkX, chunkZ, access, null);
+    }
+
+    private void generateFromOrigin(int chunkX, int chunkZ, Access access, @Nullable SurfacePlan plan) {
         placeCount(chunkX, chunkZ, 0x01L, FFDConfig.modernDirtCount,
                 HeightRange.uniform(0, 160), Vein.DIRT, 33, 0.0F, Filter.ANY, access);
         placeCount(chunkX, chunkZ, 0x02L, FFDConfig.modernGravelCount,
@@ -73,8 +90,7 @@ public final class WorldGenModernOres {
                 HeightRange.trapezoid(-64, 32), Vein.GOLD, 9, 0.5F, Filter.ANY, access);
         placeRandomCount(chunkX, chunkZ, 0x17L, FFDConfig.modernGoldLowerMaxCount,
                 HeightRange.uniform(-64, -48), Vein.GOLD, 9, 0.5F, Filter.ANY, access);
-        placeCount(chunkX, chunkZ, 0x18L, FFDConfig.modernGoldExtraCount,
-                HeightRange.uniform(32, 256), Vein.GOLD, 9, 0.0F, Filter.BADLANDS, access);
+        placeSurface(chunkX, chunkZ, SurfaceOre.EXTRA_GOLD, access, plan);
         placeCount(chunkX, chunkZ, 0x19L, FFDConfig.modernRedstoneCount,
                 HeightRange.uniform(MIN_Y, 15), Vein.REDSTONE, 8, 0.0F, Filter.ANY, access);
         placeCount(chunkX, chunkZ, 0x1AL, FFDConfig.modernRedstoneLowerCount,
@@ -101,12 +117,9 @@ public final class WorldGenModernOres {
             placeCount(chunkX, chunkZ, 0x20L, FFDConfig.modernCopperCount,
                     HeightRange.trapezoid(-16, 112), Vein.COPPER, 10, 0.0F, Filter.ANY, access);
         }
-        placeCount(chunkX, chunkZ, 0x21L, FFDConfig.modernEmeraldCount,
-                HeightRange.trapezoid(-16, 480), Vein.EMERALD, 3, 0.0F, Filter.MOUNTAIN, access);
+        placeSurface(chunkX, chunkZ, SurfaceOre.EMERALD, access, plan);
         if (stones.hasDeepBase()) {
-            placeCount(chunkX, chunkZ, 0x22L, FFDConfig.modernInfestedCount,
-                    HeightRange.uniform(MIN_Y, 63), Vein.INFESTED, 9, 0.0F,
-                    Filter.MOUNTAIN, access);
+            placeSurface(chunkX, chunkZ, SurfaceOre.INFESTED, access, plan);
         }
         if (stones.hasDeepBase()) {
             for (FFDDeepslateOreCompat.Generation generation
@@ -118,6 +131,139 @@ public final class WorldGenModernOres {
 
     public static int originRadius() {
         return Math.max(1, (maximumReach(scaledSize(64)) + 15) / 16);
+    }
+
+    private enum SurfaceOre {
+        EXTRA_GOLD(0x18L, () -> FFDConfig.modernGoldExtraCount, HeightRange.uniform(32, 256), Vein.GOLD, 9, Filter.BADLANDS),
+        EMERALD(0x21L, () -> FFDConfig.modernEmeraldCount, HeightRange.trapezoid(-16, 480), Vein.EMERALD, 3, Filter.MOUNTAIN),
+        INFESTED(0x22L, () -> FFDConfig.modernInfestedCount, HeightRange.uniform(MIN_Y, 63), Vein.INFESTED, 9, Filter.MOUNTAIN);
+
+        static final SurfaceOre[] ORDER = values();
+        final long salt;
+        final IntSupplier count;
+        final HeightRange height;
+        final Vein vein;
+        final int size;
+        final Filter filter;
+
+        SurfaceOre(long salt, IntSupplier count, HeightRange height, Vein vein, int size, Filter filter) {
+            this.salt = salt;
+            this.count = count;
+            this.height = height;
+            this.vein = vein;
+            this.size = size;
+            this.filter = filter;
+        }
+    }
+
+    public static final class SurfacePlan {
+        private final long seed;
+        private final int chunkX, chunkZ, radius, width;
+        private final double[][][] veins;
+
+        private SurfacePlan(long seed, int x, int z, int radius) {
+            this.seed = seed;
+            chunkX = x;
+            chunkZ = z;
+            this.radius = radius;
+            width = radius * 2 + 1;
+            veins = new double[width * width * SurfaceOre.ORDER.length][][];
+        }
+
+        private int index(int x, int z, SurfaceOre ore) {
+            return ((x - chunkX + radius) * width + z - chunkZ + radius) * SurfaceOre.ORDER.length + ore.ordinal();
+        }
+
+        public void writeFrozen(DataOutput out) throws IOException {
+            out.writeLong(seed);
+            out.writeInt(chunkX);
+            out.writeInt(chunkZ);
+            out.writeInt(radius);
+            for (double[][] group : veins) {
+                out.writeInt(group == null ? 0 : group.length);
+                if (group != null) {
+                    for (double[] geometry : group) for (double value : geometry) out.writeDouble(value);
+                }
+            }
+        }
+
+        public static SurfacePlan readFrozen(DataInput in, long seed, int x, int z) throws IOException {
+            int radius = originRadius();
+            if (in.readLong() != seed || in.readInt() != x || in.readInt() != z || in.readInt() != radius) {
+                throw new IOException("Foreign ore surface plan");
+            }
+            SurfacePlan plan = new SurfacePlan(seed, x, z, radius);
+            for (int i = 0; i < plan.veins.length; i++) {
+                int count = in.readInt();
+                if (count == 0) continue;
+                SurfaceOre ore = SurfaceOre.ORDER[i % SurfaceOre.ORDER.length];
+                if (count < 0 || count > ore.count.getAsInt() || i == plan.index(x, z, ore)) {
+                    throw new IOException("Invalid frozen ore attempts");
+                }
+                int origin = i / SurfaceOre.ORDER.length;
+                int minX = (x - radius + origin / plan.width) << 4;
+                int minZ = (z - radius + origin % plan.width) << 4;
+                int size = scaledSize(ore.size), length = size * 4, reach = maximumReach(size);
+                double[][] group = plan.veins[i] = new double[count][];
+                for (int j = 0; j < count; j++) {
+                    double[] geometry = group[j] = new double[length];
+                    for (int k = 0; k < length; k += 4) {
+                        double sx = geometry[k] = in.readDouble();
+                        double sy = geometry[k + 1] = in.readDouble();
+                        double sz = geometry[k + 2] = in.readDouble();
+                        double r = geometry[k + 3] = in.readDouble();
+                        if (!(sx >= minX - reach && sx <= minX + 15 + reach
+                                && sz >= minZ - reach && sz <= minZ + 15 + reach
+                                && sy >= ore.height.minimum - 2 && sy <= ore.height.maximum
+                                && (r == -1.0D || r >= 0.5D && r <= 0.5D + size / 16.0D))) {
+                            throw new IOException("Invalid frozen ore geometry");
+                        }
+                    }
+                }
+            }
+            return plan;
+        }
+    }
+
+    public SurfacePlan captureSurface(int chunkX, int chunkZ, IntIntFunction<Biome> biomeAt) {
+        int radius = originRadius();
+        SurfacePlan plan = new SurfacePlan(worldSeed, chunkX, chunkZ, radius);
+        int minX = chunkX << 4, minZ = chunkZ << 4;
+        for (int cx = chunkX - radius; cx <= chunkX + radius; cx++) {
+            for (int cz = chunkZ - radius; cz <= chunkZ + radius; cz++) {
+                if (cx == chunkX && cz == chunkZ) continue;
+                for (SurfaceOre ore : SurfaceOre.ORDER) {
+                    if (ore == SurfaceOre.INFESTED && !stones.hasDeepBase()) continue;
+                    int count = ore.count.getAsInt();
+                    if (count <= 0) continue;
+                    FFDXoroshiroRandom random = random(cx, cz, ore.salt);
+                    int size = scaledSize(ore.size);
+                    ObjectArrayList<double[]> veins = null;
+                    for (int attempt = 0; attempt < count; attempt++) {
+                        int x = (cx << 4) + random.nextInt(16);
+                        int y = ore.height.sample(random);
+                        int z = (cz << 4) + random.nextInt(16);
+                        if (!ore.filter.matches(biomeAt.apply(x, z))
+                                || !reaches(x, y, z, size, minX, minX + 15, minZ, minZ + 15)) continue;
+                        if (veins == null) veins = new ObjectArrayList<>(2);
+                        veins.add(geometry(x, y, z, size, random));
+                    }
+                    if (veins != null) plan.veins[plan.index(cx, cz, ore)] = veins.toArray(new double[veins.size()][]);
+                }
+            }
+        }
+        return plan;
+    }
+
+    private void placeSurface(int x, int z, SurfaceOre ore, Access access, @Nullable SurfacePlan plan) {
+        if (plan == null || x == plan.chunkX && z == plan.chunkZ) {
+            placeCount(x, z, ore.salt, ore.count.getAsInt(), ore.height, ore.vein, ore.size, 0.0F, ore.filter, access);
+            return;
+        }
+        double[][] veins = plan.veins[plan.index(x, z, ore)];
+        if (veins != null) {
+            for (double[] spheres : veins) placeGeometry(spheres, ore.vein, 0.0F, access, null, false);
+        }
     }
 
     public void placeCount(int chunkX, int chunkZ, long salt, int count,
@@ -272,13 +418,18 @@ public final class WorldGenModernOres {
     public void generateVein(int originX, int originY, int originZ, int size,
                               Vein vein, float discardChance, Access access,
                               FFDXoroshiroRandom random, boolean iceCave) {
-        int reach = maximumReach(size);
-        if (originX + reach < access.targetMinX() || originX - reach > access.targetMaxX()
-                || originZ + reach < access.targetMinZ() || originZ - reach > access.targetMaxZ()
-                || originY + reach < MIN_Y || originY - reach > MAX_Y) {
-            return;
-        }
+        if (!reaches(originX, originY, originZ, size, access.targetMinX(), access.targetMaxX(),
+                access.targetMinZ(), access.targetMaxZ())) return;
+        placeGeometry(geometry(originX, originY, originZ, size, random), vein, discardChance, access, random, iceCave);
+    }
 
+    private static boolean reaches(int x, int y, int z, int size, int minX, int maxX, int minZ, int maxZ) {
+        int reach = maximumReach(size);
+        return x + reach >= minX && x - reach <= maxX && z + reach >= minZ && z - reach <= maxZ
+                && y + reach >= MIN_Y && y - reach <= MAX_Y;
+    }
+
+    private static double[] geometry(int originX, int originY, int originZ, int size, FFDXoroshiroRandom random) {
         float angle = random.nextFloat() * (float) Math.PI;
         float horizontalRadius = size / 8.0F;
         double startX = originX + Math.sin(angle) * horizontalRadius;
@@ -304,6 +455,12 @@ public final class WorldGenModernOres {
         }
 
         removeContainedSpheres(spheres, size);
+        return spheres;
+    }
+
+    private void placeGeometry(double[] spheres, Vein vein, float discardChance, Access access,
+                               @Nullable FFDXoroshiroRandom random, boolean iceCave) {
+        int size = spheres.length >> 2;
         for (int index = 0; index < size; index++) {
             int offset = index * 4;
             double radius = spheres[offset + 3];

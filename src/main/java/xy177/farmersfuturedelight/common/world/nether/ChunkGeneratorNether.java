@@ -24,6 +24,7 @@ import net.minecraftforge.event.terraingen.TerrainGen;
 import xy177.farmersfuturedelight.common.world.biome.FFDChunkBiomes;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeManager;
 import xy177.farmersfuturedelight.common.worldgen.FFDStructureBeard;
+import xy177.farmersfuturedelight.common.worldgen.FFDStructureQueries;
 
 public final class ChunkGeneratorNether implements IChunkGenerator {
     private final World world;
@@ -75,7 +76,7 @@ public final class ChunkGeneratorNether implements IChunkGenerator {
         surface.apply(primer, chunkX, chunkZ);
         carvers.apply(primer, chunkX, chunkZ);
         NetherFossils.apply(fossilPieces, primer, chunkX, chunkZ);
-        if (structures) fortress.generate(world, chunkX, chunkZ, primer);
+        if (standaloneFortress()) fortress.generate(world, chunkX, chunkZ, primer);
         if (structures) xy177.farmersfuturedelight.common.worldgen.FFDNetherStructures.prepare(world, chunkX, chunkZ);
         Chunk chunk = new Chunk(world, primer, chunkX, chunkZ);
         FFDChunkBiomes.setIds(chunk, index -> {
@@ -96,7 +97,7 @@ public final class ChunkGeneratorNether implements IChunkGenerator {
         BlockFalling.fallInstantly = true;
         try {
             MinecraftForge.EVENT_BUS.post(new PopulateChunkEvent.Pre(this, world, random, chunkX, chunkZ, false));
-            if (structures) fortress.generateStructure(world, random, new net.minecraft.util.math.ChunkPos(chunkX, chunkZ));
+            if (standaloneFortress()) fortress.generateStructure(world, random, new ChunkPos(chunkX, chunkZ));
             if (structures) xy177.farmersfuturedelight.common.worldgen.FFDNetherStructures.populate(world, chunkX, chunkZ, random);
             if (structures) xy177.farmersfuturedelight.common.worldgen.MapGenFFDRuinedPortal.generate(world, chunkX, chunkZ);
             ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
@@ -117,15 +118,20 @@ public final class ChunkGeneratorNether implements IChunkGenerator {
         return random;
     }
 
+    private boolean standaloneFortress() {
+        return structures && !FFDStructureQueries.manages(world, FFDStructureQueries.FORTRESS);
+    }
+
     @Override public boolean generateStructures(Chunk chunk, int chunkX, int chunkZ) { return false; }
     @Override public void recreateStructures(Chunk chunk, int chunkX, int chunkZ) {
         if (structures) {
-            fortress.generate(world, chunkX, chunkZ, null);
+            if (standaloneFortress()) fortress.generate(world, chunkX, chunkZ, null);
             xy177.farmersfuturedelight.common.worldgen.FFDNetherStructures.prepare(world, chunkX, chunkZ);
         }
     }
     @Override public boolean isInsideStructure(World world, String name, BlockPos pos) {
         if (!structures) return false;
+        if (FFDStructureQueries.manages(world, name)) return FFDStructureQueries.inside(world, name, pos);
         if (xy177.farmersfuturedelight.common.worldgen.MapGenFFDRuinedPortal.matches(name)) {
             return xy177.farmersfuturedelight.common.worldgen.MapGenFFDRuinedPortal.inside(world, pos);
         }
@@ -136,6 +142,7 @@ public final class ChunkGeneratorNether implements IChunkGenerator {
     }
     @Override @Nullable public BlockPos getNearestStructurePos(World world, String name, BlockPos pos, boolean unexplored) {
         if (!structures) return null;
+        if (FFDStructureQueries.manages(world, name)) return FFDStructureQueries.locate(world, name, pos, unexplored, 100);
         if (xy177.farmersfuturedelight.common.worldgen.MapGenFFDRuinedPortal.matches(name)) {
             return xy177.farmersfuturedelight.common.worldgen.MapGenFFDRuinedPortal.locate(world, pos, unexplored);
         }
@@ -145,8 +152,15 @@ public final class ChunkGeneratorNether implements IChunkGenerator {
         return "Fortress".equals(name) ? fortress.getNearestStructurePos(world, pos, unexplored) : null;
     }
     @Override public List<Biome.SpawnListEntry> getPossibleCreatures(EnumCreatureType type, BlockPos pos) {
-        if (type == EnumCreatureType.MONSTER && structures && (fortress.isInsideStructure(pos)
-                || fortress.isPositionInStructure(world, pos) && world.getBlockState(pos.down()).getBlock() == Blocks.NETHER_BRICK)) return fortress.getSpawnList();
+        if (type == EnumCreatureType.MONSTER && structures) {
+            String name = FFDStructureQueries.FORTRESS;
+            boolean indexed = FFDStructureQueries.manages(world, name);
+            if (indexed ? FFDStructureQueries.inside(world, name, pos) : fortress.isInsideStructure(pos)) {
+                return fortress.getSpawnList();
+            }
+            if ((indexed ? FFDStructureQueries.inside(world, name, pos, true) : fortress.isPositionInStructure(world, pos))
+                    && world.getBlockState(pos.down()).getBlock() == Blocks.NETHER_BRICK) return fortress.getSpawnList();
+        }
         return NetherSpawns.get(biomes.get(pos.getX(), pos.getY(), pos.getZ()), type);
     }
 }

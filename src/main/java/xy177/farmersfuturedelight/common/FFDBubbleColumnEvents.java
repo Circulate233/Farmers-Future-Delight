@@ -1,11 +1,12 @@
 package xy177.farmersfuturedelight.common;
 
 import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.WeakHashMap;
 
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.item.EntityBoat;
@@ -23,7 +24,9 @@ import xy177.farmersfuturedelight.common.registry.FFDItems;
 
 @Mod.EventBusSubscriber(modid = FarmerFutureDelight.MODID)
 public final class FFDBubbleColumnEvents {
-    private static final Map<World, Set<BlockPos>> PENDING = new WeakHashMap<>();
+    private static final int PACKED_XZ_LIMIT = 1 << 25;
+    private static final int PACKED_Y_LIMIT = 1 << 11;
+    private static final Map<World, LongSet> PENDING = new WeakHashMap<>();
     private static final Map<EntityBoat, BoatState> BOATS = new WeakHashMap<>();
 
     private FFDBubbleColumnEvents() {
@@ -66,13 +69,13 @@ public final class FFDBubbleColumnEvents {
             return;
         }
         if (!event.world.isRemote) {
-            Set<BlockPos> pending;
+            LongSet pending;
             synchronized (PENDING) {
                 pending = PENDING.remove(event.world);
             }
             if (pending != null) {
-                for (BlockPos pos : pending) {
-                    BlockBubbleColumn.refreshFromChange(event.world, pos);
+                for (LongIterator it = pending.iterator(); it.hasNext(); ) {
+                    BlockBubbleColumn.refreshFromChange(event.world, BlockPos.fromLong(it.nextLong()));
                 }
             }
         }
@@ -106,11 +109,13 @@ public final class FFDBubbleColumnEvents {
     }
 
     public static void queue(World world, BlockPos pos) {
-        if (!FFDItems.isBlockRegistered(FFDBlocks.BUBBLE_COLUMN)) {
-            return;
-        }
+        if (!FFDItems.isBlockRegistered(FFDBlocks.BUBBLE_COLUMN)
+                || pos.getX() < -PACKED_XZ_LIMIT || pos.getX() >= PACKED_XZ_LIMIT
+                || pos.getZ() < -PACKED_XZ_LIMIT || pos.getZ() >= PACKED_XZ_LIMIT
+                || pos.getY() < -PACKED_Y_LIMIT || pos.getY() >= PACKED_Y_LIMIT) return;
+        long packed = pos.toLong();
         synchronized (PENDING) {
-            PENDING.computeIfAbsent(world, key -> new LinkedHashSet<>()).add(pos.toImmutable());
+            PENDING.computeIfAbsent(world, key -> new LongLinkedOpenHashSet()).add(packed);
         }
     }
 
@@ -122,8 +127,12 @@ public final class FFDBubbleColumnEvents {
     }
 
     public static boolean isRelevantChange(World world, BlockPos pos, IBlockState state) {
-        return isRelevant(state) || isRelevant(world.getBlockState(pos.up()))
-                || isRelevant(world.getBlockState(pos.down()));
+        if (isRelevant(state)) return true;
+        if (!world.isBlockLoaded(pos)) return false;
+        BlockPos above = pos.up();
+        if (!world.isOutsideBuildHeight(above) && isRelevant(world.getBlockState(above))) return true;
+        BlockPos below = pos.down();
+        return !world.isOutsideBuildHeight(below) && isRelevant(world.getBlockState(below));
     }
 
     public static void tickBoats(World world) {

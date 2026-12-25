@@ -1,13 +1,19 @@
 package xy177.farmersfuturedelight.common.world.modern;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+import net.minecraft.world.biome.BiomeProvider;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import xy177.farmersfuturedelight.common.FFDConfig;
 import xy177.farmersfuturedelight.common.world.FFDGeneratedBlockEntities;
+import xy177.farmersfuturedelight.common.world.biome.FFDModernBiomeProvider;
+import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiome;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeData;
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernAquifer;
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernWorldgenData;
@@ -16,6 +22,7 @@ import xy177.farmersfuturedelight.common.worldgen.WorldGenModernOreVeins;
 import xy177.farmersfuturedelight.common.worldgen.WorldGenVerticalCaveBiomes;
 import xy177.farmersfuturedelight.core.FFDHeightHooks;
 
+import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
@@ -29,6 +36,8 @@ public final class ModernProtoChunk {
     private final int transitionMinimum;
     private final int transitionMaximum;
     ModernGenerationInput previewInput;
+    StructureInputs structureInputs;
+    ModernTerrainWork terrainWork;
     private final ExtendedBlockStorage[] sections;
     private final int[] surfaceHeights;
     private final FFDGeneratedBlockEntities.Pending blockEntities = new FFDGeneratedBlockEntities.Pending();
@@ -41,10 +50,17 @@ public final class ModernProtoChunk {
     private ModernProtoChunk(ModernNoiseContext context, ModernNoiseChunk noise,
                              FFDStructureBeard structureTerrain, ExtendedBlockStorage[] sections,
                              int[] surfaceHeights, IntArrayList fluidUpdates) {
+        this(context.transitionMinimum, context.transitionMaximum, noise, structureTerrain, sections,
+                surfaceHeights, fluidUpdates);
+    }
+
+    ModernProtoChunk(int transitionMinimum, int transitionMaximum, ModernNoiseChunk noise,
+                     FFDStructureBeard structureTerrain, ExtendedBlockStorage[] sections,
+                     int[] surfaceHeights, IntArrayList fluidUpdates) {
         this.noise = noise;
         this.structureTerrain = structureTerrain;
-        this.transitionMinimum = context.transitionMinimum;
-        this.transitionMaximum = context.transitionMaximum;
+        this.transitionMinimum = transitionMinimum;
+        this.transitionMaximum = transitionMaximum;
         this.sections = sections;
         this.surfaceHeights = surfaceHeights;
         this.fluidUpdates = fluidUpdates;
@@ -52,8 +68,13 @@ public final class ModernProtoChunk {
 
     static ModernProtoChunk generate(ModernNoiseContext context, int chunkX, int chunkZ, boolean skylight,
                                      FFDStructureBeard structureTerrain) {
+        return generate(context, chunkX, chunkZ, skylight, structureTerrain, FFDModernWorldgenData.HEIGHT >> 4);
+    }
+
+    static ModernProtoChunk generate(ModernNoiseContext context, int chunkX, int chunkZ, boolean skylight,
+                                     FFDStructureBeard structureTerrain, int sectionCount) {
         ModernNoiseChunk noise = context.sample(chunkX, chunkZ);
-        ExtendedBlockStorage[] sections = new ExtendedBlockStorage[FFDModernWorldgenData.HEIGHT >> 4];
+        ExtendedBlockStorage[] sections = new ExtendedBlockStorage[sectionCount];
         int[] surfaces = new int[256];
         Arrays.fill(surfaces, FFDModernWorldgenData.MIN_Y - 1);
         IntArrayList fluids = new IntArrayList();
@@ -61,6 +82,7 @@ public final class ModernProtoChunk {
         int startX = chunkX << 4;
         int startZ = chunkZ << 4;
         boolean adaptTerrain = !structureTerrain.isEmpty();
+        ModernSurfaceStage extendedSurface = context.extended ? context.pipeline().surfaceRules : null;
         int structureYOffset = context.deepCaves ? DEEP_CAVES_OFFSET : 0;
         WorldGenModernOreVeins.Sampler veins = context.veins.sampler(startX, startZ);
         for (int localX = 0; localX < 16; localX++) {
@@ -84,9 +106,13 @@ public final class ModernProtoChunk {
                         }
                     }
                     if (state == null) state = veins.stateAt(blockX, blockY, blockZ);
-                    if (state == null) state = blockY < 0 ? context.stoneAt(blockX, blockY, blockZ) : Blocks.STONE.getDefaultState();
+                    if (state == null) {
+                        if (blockY >= 0) state = Blocks.STONE.getDefaultState();
+                        else state = extendedSurface == null ? context.stoneAt(blockX, blockY, blockZ)
+                                : extendedSurface.stoneStateAt(blockX, blockY, blockZ);
+                    }
                     if (state.getMaterial().isSolid()) surfaces[localZ * 16 + localX] = blockY;
-                    if (adaptTerrain && !context.deepCaves ? state.getBlock() == Blocks.AIR
+                    if (context.extended || adaptTerrain && !context.deepCaves ? state.getBlock() == Blocks.AIR
                         : state.getMaterial() == Material.AIR) continue;
                     int sectionIndex = (blockY - FFDModernWorldgenData.MIN_Y) >> 4;
                     ExtendedBlockStorage section = sections[sectionIndex];
@@ -116,17 +142,83 @@ public final class ModernProtoChunk {
     }
 
     ModernTerrainBuffer terrainBuffer(ModernGenerationInput input, boolean skylight) {
-        return new ModernTerrainBuffer(sections(), input, skylight, blockEntities);
+        ModernTerrainBuffer buffer = new ModernTerrainBuffer(sections(), input, skylight, blockEntities);
+        buffer.structureInputs = structureInputs;
+        return buffer;
+    }
+
+    void generateTerrainStages(boolean skylight) {
+        if (terrainWork != null && hasTerrain()) {
+            terrainWork.generate(terrainBuffer(terrainWork.input, skylight));
+        }
+    }
+
+    public void finishFallbackStages(Chunk chunk, FFDGeneratedBlockEntities.Pending entities) {
+        if (terrainWork != null) terrainWork.finishFallback(chunk, chunk.getWorld().provider.hasSkyLight(), entities);
+    }
+
+    FFDGeneratedBlockEntities.Pending blockEntities() {
+        return blockEntities;
     }
 
     public void rememberBlockEntities(Chunk chunk, int yOffset) {
         blockEntities.remember(chunk, yOffset);
     }
 
+    public FFDStructureBeard structureTerrain() {
+        return structureTerrain;
+    }
+
     public boolean matchesStructureTerrain(FFDStructureBeard actual) {
         return structureTerrain.matches(actual) && (previewInput == null
             || transitionMinimum == FFDConfig.deepslateTransitionMinY
             && transitionMaximum == FFDConfig.deepslateTransitionMaxY);
+    }
+
+    public boolean matchesStructureInputs(World world) {
+        return structureInputs == null || structureInputs.matches(world, previewInput);
+    }
+
+    static final class StructureInputs {
+        private final BiomeProvider provider;
+        private final int configuration = FFDConfig.configurationRevision();
+        private final FFDVerticalBiome[] sampling = FFDVerticalBiome.samplingEntries();
+        private final FFDVerticalBiome[] features = FFDVerticalBiome.featureEntries();
+        private ObjectArrayList<BlockPos> frozenColumns;
+
+        private StructureInputs(BiomeProvider provider) {
+            this.provider = provider;
+        }
+
+        @Nullable
+        static StructureInputs capture(@Nullable World world, long seed) {
+            if (world == null || world.getSeed() != seed || world.getSeaLevel() != FFDModernWorldgenData.SEA_LEVEL) {
+                return null;
+            }
+            BiomeProvider provider = world.getBiomeProvider();
+            return provider instanceof FFDModernBiomeProvider && ((FFDModernBiomeProvider) provider).resolver().hasStableTies()
+                    ? new StructureInputs(provider) : null;
+        }
+
+        void frozenColumn(BlockPos pos) {
+            if (frozenColumns == null) frozenColumns = new ObjectArrayList<>();
+            frozenColumns.add(pos);
+        }
+
+        private boolean matches(World world, ModernGenerationInput input) {
+            if (configuration != FFDConfig.configurationRevision() || sampling != FFDVerticalBiome.samplingEntries()
+                    || features != FFDVerticalBiome.featureEntries() || world.getBiomeProvider() != provider
+                    || world.getSeaLevel() != FFDModernWorldgenData.SEA_LEVEL
+                    || world.getWorldInfo().isMapFeaturesEnabled() != input.mapFeaturesEnabled) return false;
+            if (frozenColumns != null) {
+                Object[] positions = frozenColumns.elements();
+                for (int i = 0, count = frozenColumns.size(); i < count; i++) {
+                    BlockPos pos = (BlockPos) positions[i];
+                    if (world.getBiome(pos) != input.biomeAt(pos.getX(), pos.getZ())) return false;
+                }
+            }
+            return true;
+        }
     }
 
     public boolean hasTerrain() {
@@ -166,9 +258,11 @@ public final class ModernProtoChunk {
             target[storage] = sections[logical];
         }
         committed = true;
+        if (terrainWork != null && hasTerrain()) terrainWork.commit(chunk);
     }
 
     public void commitDeepCaves(Chunk chunk) {
+        if (committed) throw new IllegalStateException("Modern prototype chunk was already committed");
         ExtendedBlockStorage[] target = chunk.getBlockStorageArray();
         int lastSection = (DEEP_CAVES_TOP + DEEP_CAVES_OFFSET) >> 4;
         for (int index = 0; index <= lastSection; index++) {
@@ -185,6 +279,8 @@ public final class ModernProtoChunk {
             }
             target[index] = section;
         }
+        committed = true;
+        if (terrainWork != null) terrainWork.commit(chunk);
     }
 
     void completeTerrain(FFDVerticalBiomeData biomes) {

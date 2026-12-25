@@ -14,6 +14,7 @@ import net.minecraft.init.Biomes;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeProvider;
+import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.ChunkGeneratorFlat;
 import net.minecraft.world.gen.FlatGeneratorInfo;
 import net.minecraft.world.gen.IChunkGenerator;
@@ -25,7 +26,6 @@ import xy177.farmersfuturedelight.common.registry.FFDBiomes;
 import xy177.farmersfuturedelight.common.registry.FFDVillagerTypes;
 import xy177.farmersfuturedelight.common.world.biome.FFDModernBiomeProvider;
 import xy177.farmersfuturedelight.FarmerFutureDelight;
-import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 
 public final class FFDModernVillageGenerator extends MapGenVillage {
     private static final int SEPARATION = 8;
@@ -34,10 +34,12 @@ public final class FFDModernVillageGenerator extends MapGenVillage {
     private boolean spacingInitialized;
 
     public FFDModernVillageGenerator() {
+        structureMap = FFDStructureStarts.index(structureMap, false);
         placementSpacing = Math.max(SEPARATION + 1, FFDConfig.modernVillageSpacing);
     }
 
     FFDModernVillageGenerator(Map<String, String> settings) {
+        structureMap = FFDStructureStarts.index(structureMap, false);
         placementSpacing = settings != null && settings.containsKey("distance")
                 ? MathHelper.getInt(settings.get("distance"), FFDConfig.modernVillageSpacing, SEPARATION + 1)
                 : Math.max(SEPARATION + 1, FFDConfig.modernVillageSpacing);
@@ -45,7 +47,22 @@ public final class FFDModernVillageGenerator extends MapGenVillage {
     }
 
     @Override
-    protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+    public void generate(World level, int x, int z, ChunkPrimer primer) {
+        if (FFDStructureQueries.binding(level, FFDStructureQueries.VILLAGE) != null) {
+            world = level;
+            return;
+        }
+        super.generate(level, x, z, primer);
+    }
+
+    @Override
+    public boolean generateStructure(World level, Random random, ChunkPos pos) {
+        return FFDStructureQueries.binding(level, FFDStructureQueries.VILLAGE) == null
+                && super.generateStructure(level, random, pos);
+    }
+
+    @Override
+    public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
         int spacing = spacing();
         int originalX = chunkX;
         int originalZ = chunkZ;
@@ -88,9 +105,23 @@ public final class FFDModernVillageGenerator extends MapGenVillage {
 
     @Override
     public BlockPos getNearestStructurePos(World worldIn, BlockPos pos, boolean findUnexplored) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(worldIn, FFDStructureQueries.VILLAGE);
+        if (index != null) return index.locate(FFDStructureQueries.VILLAGE, "", pos, findUnexplored, 100);
         this.world = worldIn;
         return findNearestStructurePosBySpacing(worldIn, this, pos, spacing(), SEPARATION,
                 SALT, false, 100, findUnexplored);
+    }
+
+    @Override
+    public boolean isInsideStructure(BlockPos pos) {
+        FFDStructureQueries.Binding index = world == null ? null : FFDStructureQueries.binding(world, FFDStructureQueries.VILLAGE);
+        return index == null ? super.isInsideStructure(pos) : index.inside(FFDStructureQueries.VILLAGE, "", pos, false);
+    }
+
+    @Override
+    public boolean isPositionInStructure(World level, BlockPos pos) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(level, FFDStructureQueries.VILLAGE);
+        return index == null ? super.isPositionInStructure(level, pos) : index.inside(FFDStructureQueries.VILLAGE, "", pos, true);
     }
 
     @Override
@@ -110,12 +141,26 @@ public final class FFDModernVillageGenerator extends MapGenVillage {
         return new MapGenVillage.Start(world, rand, chunkX, chunkZ, 0);
     }
 
+    FFDStructurePlans.Rule layout(WorldServer level, int distance) {
+        world = level;
+        return new FFDStructurePlans.Rule(getStructureName(), range, distance, distance - SEPARATION, SALT,
+                false, FFDStructureBeard.Adjustment.THIN,
+                (plans, x, z) -> isVillageBiome((x << 4) + 8, (z << 4) + 8), (x, z, seed) -> {
+                    rand.setSeed(seed);
+                    rand.nextInt();
+                    StructureStart start = getStructureStart(x, z);
+                    if (!(start instanceof FFDJigsawStructureStart)) {
+                        throw new IllegalStateException("Village terrain heights unavailable");
+                    }
+                    return (FFDJigsawStructureStart) start;
+                });
+    }
+
     public int spacing() {
         if (!spacingInitialized && world instanceof WorldServer) {
             IChunkGenerator generator = FFDStructureTerrain.generator((WorldServer) world);
             if (generator instanceof ChunkGeneratorFlat) {
-                FlatGeneratorInfo settings = ObfuscationReflectionHelper.getPrivateValue(
-                        ChunkGeneratorFlat.class, (ChunkGeneratorFlat) generator, "field_82699_e");
+                FlatGeneratorInfo settings = ((ChunkGeneratorFlat) generator).flatWorldGenInfo;
                 Map<String, String> village = settings.getWorldFeatures().get("village");
                 if (village != null && village.containsKey("distance")) {
                     placementSpacing = MathHelper.getInt(village.get("distance"), placementSpacing, SEPARATION + 1);
@@ -127,12 +172,8 @@ public final class FFDModernVillageGenerator extends MapGenVillage {
     }
 
     int addTerrain(int chunkX, int chunkZ, FFDStructureBeard.Builder builder) {
-        for (int nearbyX = chunkX - range; nearbyX <= chunkX + range; nearbyX++) {
-            for (int nearbyZ = chunkZ - range; nearbyZ <= chunkZ + range; nearbyZ++) {
-                StructureStart start = structureMap.get(ChunkPos.asLong(nearbyX, nearbyZ));
-                if (start instanceof FFDJigsawStructureStart) ((FFDJigsawStructureStart) start).addTerrain(builder);
-            }
-        }
+        FFDStructureStarts.addTerrain(structureMap, chunkX, chunkZ, range, false,
+                builder, FFDStructureBeard.Adjustment.THIN);
         return range;
     }
 

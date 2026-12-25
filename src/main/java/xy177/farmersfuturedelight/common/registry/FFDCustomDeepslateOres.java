@@ -615,6 +615,8 @@ public final class FFDCustomDeepslateOres {
         TRIANGLE("triangle"),
         TRAPEZOID("trapezoid");
 
+        private static final Distribution[] VALUES = values();
+
         private final String key;
 
         Distribution(String key) {
@@ -622,7 +624,7 @@ public final class FFDCustomDeepslateOres {
         }
 
         public static Distribution parse(String value) {
-            for (Distribution distribution : values()) {
+            for (Distribution distribution : VALUES) {
                 if (distribution.key.equalsIgnoreCase(value)) {
                     return distribution;
                 }
@@ -638,6 +640,8 @@ public final class FFDCustomDeepslateOres {
         RARE("rare", 2, 4, -64, -1, Distribution.UNIFORM, 0.0F, 0),
         TRIANGLE("triangle", 6, 8, -64, -1, Distribution.TRIANGLE, 0.0F, 0),
         BURIED("buried", 4, 8, -64, -8, Distribution.TRAPEZOID, 0.75F, 16);
+
+        private static final Template[] VALUES = values();
 
         private final String key;
         private final int count;
@@ -661,7 +665,7 @@ public final class FFDCustomDeepslateOres {
         }
 
         public static Template parse(String value) {
-            for (Template template : values()) {
+            for (Template template : VALUES) {
                 if (template.key.equalsIgnoreCase(value)) {
                     return template;
                 }

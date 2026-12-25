@@ -1,6 +1,5 @@
 package xy177.farmersfuturedelight.common;
 
-import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,7 +39,6 @@ import net.minecraftforge.event.world.ChunkEvent;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.items.CapabilityItemHandler;
 import net.minecraftforge.items.IItemHandler;
@@ -59,8 +57,6 @@ public final class FFDAllayJukeboxes implements IWorldEventListener {
     private static final String REMAINING_TICKS = FarmerFutureDelight.MODID + ":jukebox_song_ticks";
     private static final String PLAYLIST_POSITION = FarmerFutureDelight.MODID + ":jukebox_playlist_position";
     private static final ResourceLocation INVENTORY = new ResourceLocation(FarmerFutureDelight.MODID, "jukebox_inventory");
-    // ItemRecord's public sound getter exists only on the client in 1.12.
-    private static final Field RECORD_SOUND = ObfuscationReflectionHelper.findField(ItemRecord.class, "field_185076_b");
     private final WorldServer world;
     private final Map<BlockPos, TileEntityJukebox> playing = new HashMap<>();
     private final Set<BlockPos> jukeboxes = new HashSet<>();
@@ -328,12 +324,8 @@ public final class FFDAllayJukeboxes implements IWorldEventListener {
         if (record.isEmpty() || record.getItem() != item) {
             return;
         }
-        ResourceLocation sound;
-        try {
-            sound = SoundEvent.REGISTRY.getNameForObject((SoundEvent) RECORD_SOUND.get(item));
-        } catch (IllegalAccessException exception) {
-            throw new IllegalStateException("Cannot read jukebox record sound", exception);
-        }
+        // ItemRecord's public sound getter exists only on the client in 1.12.
+        ResourceLocation sound = SoundEvent.REGISTRY.getNameForObject(((ItemRecord) item).sound);
         String path = sound == null ? "" : sound.getResourcePath();
         String name = path.substring(path.lastIndexOf('.') + 1);
         jukebox.getTileData().setInteger(REMAINING_TICKS, SONG_LENGTHS.getOrDefault(name, -1));

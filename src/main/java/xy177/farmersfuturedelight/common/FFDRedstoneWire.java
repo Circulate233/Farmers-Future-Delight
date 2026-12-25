@@ -156,7 +156,7 @@ public final class FFDRedstoneWire {
                 || !isolated(raw(state, event.getWorld(), event.getPos()))) return;
         if (!event.getWorld().isRemote) {
             setDot(event.getWorld(), event.getPos(), !isDot(event.getWorld(), event.getPos()));
-            for (EnumFacing facing : EnumFacing.values()) {
+            for (EnumFacing facing : EnumFacing.VALUES) {
                 BlockPos neighbor = event.getPos().offset(facing);
                 event.getWorld().notifyNeighborsOfStateChange(neighbor, Blocks.REDSTONE_WIRE, false);
             }

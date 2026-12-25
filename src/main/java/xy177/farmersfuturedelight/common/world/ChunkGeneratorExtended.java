@@ -13,6 +13,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
@@ -29,6 +30,7 @@ import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeManager;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeSampler;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeZoomer;
 import xy177.farmersfuturedelight.common.world.modern.DecorationTerrainSnapshots;
+import xy177.farmersfuturedelight.common.world.modern.ModernGenerationBridge;
 import xy177.farmersfuturedelight.common.world.modern.ModernTerrainBuffer;
 import xy177.farmersfuturedelight.common.world.modern.StructureDecorationStage;
 import xy177.farmersfuturedelight.common.world.terrain.FFDBiomeTerrainBridge;
@@ -41,6 +43,7 @@ import xy177.farmersfuturedelight.common.worldgen.FFDModernStoneProvider;
 import xy177.farmersfuturedelight.common.worldgen.FFDModernStructures;
 import xy177.farmersfuturedelight.common.worldgen.FFDStructureBeard;
 import xy177.farmersfuturedelight.common.worldgen.FFDStructureHooks;
+import xy177.farmersfuturedelight.common.worldgen.FFDTerrainFeatures;
 import xy177.farmersfuturedelight.common.worldgen.GlowLichenSupport;
 import xy177.farmersfuturedelight.common.worldgen.MapGenFFDAncientCity;
 import xy177.farmersfuturedelight.common.worldgen.WorldGenAmethystGeodes;
@@ -65,7 +68,6 @@ import java.util.function.LongFunction;
 public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implements FFDWorldgenTerrain {
     private static final IBlockState STONE = Blocks.STONE.getDefaultState();
     private static final IBlockState WATER = Blocks.WATER.getDefaultState();
-    private static final EnumFacing[] DIRECTIONS = EnumFacing.values();
 
     private final World world;
     private final WorldGenAmethystGeodes amethystGeodes;
@@ -81,6 +83,7 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
     private final FFDLushCaveBlockProvider lushBlocks;
     private final FFDModernWorldgenData worldgenData;
     private final FFDBiomeTerrainBridge terrainBridge;
+    private final ModernGenerationBridge.ExtendedSource generationSource;
     private final DensityGridCache densityGridCache;
     private final FFDModernSurfaceRules surfaceRules;
     private final FFDVerticalBiomeSampler verticalBiomeSampler;
@@ -117,12 +120,23 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
         this.biomeZoomSeed = FFDVerticalBiomeZoomer.obfuscateSeed(seed);
         this.surfaceRules = new FFDModernSurfaceRules(world, worldgenData,
                 verticalBiomeSampler, modernStones);
+        this.generationSource = new ModernGenerationBridge.ExtendedSource(world, seed, modernStones, terrainBridge,
+                surfaceRules, modernOres);
         FFDStructureHooks.installModernGenerators(this, world, this);
         world.setSeaLevel(FFDModernWorldgenData.SEA_LEVEL);
     }
 
     public int estimateModernSurfaceHeight(int x, int z) {
         return worldgenData.preliminarySurfaceLevel(x, z);
+    }
+
+    public ModernGenerationBridge.ExtendedSource generationSource() {
+        return generationSource;
+    }
+
+    public FFDTerrainFeatures.Frozen captureTerrainFeatures(WorldServer owner) {
+        if (world != owner) throw new IllegalArgumentException("Generator belongs to a different world");
+        return FFDTerrainFeatures.capture(owner, modernIcebergs, mountainBiomes, modernFossils);
     }
 
     public int structureSurfaceHeight(int blockX, int blockZ) {
@@ -167,6 +181,7 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
 
     @Override
     public Chunk generateChunk(int chunkX, int chunkZ) {
+        generationSource.beginStandalone();
         long profileChunkStart = FFDWorldgenProfiler.ENABLED ? System.nanoTime() : 0L;
         long[] profileStages = FFDWorldgenProfiler.ENABLED ? new long[12] : null;
         Chunk chunk = new Chunk(world, chunkX, chunkZ);
@@ -744,7 +759,7 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
             }
             int oldMask = BlockGlowLichen.getFaceMask(state);
             int validMask = oldMask;
-            for (EnumFacing face : DIRECTIONS) {
+            for (EnumFacing face : EnumFacing.VALUES) {
                 if ((validMask & BlockGlowLichen.faceBit(face)) == 0) {
                     continue;
                 }
@@ -1359,6 +1374,7 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
 
     @Override
     public void populate(int x, int z) {
+        generationSource.beginStandalone();
         modernIcebergs.generate(world, x, z);
         try (FFDHeightHooks.WorldgenHeightScope ignored = FFDHeightHooks.enterLegacyWorldgenHeight()) {
             super.populate(x, z);
@@ -1411,7 +1427,7 @@ public final class ChunkGeneratorExtended extends ChunkGeneratorOverworld implem
 
     @Override
     public void recreateStructures(Chunk chunk, int x, int z) {
-        super.recreateStructures(chunk, x, z);
+        if (!ModernGenerationBridge.managed(world)) super.recreateStructures(chunk, x, z);
     }
 
     @Override

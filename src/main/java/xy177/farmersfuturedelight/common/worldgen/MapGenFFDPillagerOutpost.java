@@ -5,7 +5,6 @@ import java.util.function.IntBinaryOperator;
 import net.minecraft.init.Biomes;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
@@ -21,6 +20,7 @@ public final class MapGenFFDPillagerOutpost extends FFDSpacedStructure {
 
     public MapGenFFDPillagerOutpost() {
         super(SPACING, SEPARATION, SALT);
+        structureMap = FFDStructureStarts.index(structureMap, false);
     }
 
     @Override
@@ -29,7 +29,7 @@ public final class MapGenFFDPillagerOutpost extends FFDSpacedStructure {
     }
 
     @Override
-    protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+    public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
         if (!isRegionCandidate(chunkX, chunkZ)) return false;
         Random frequency = new Random((long) ((chunkX >> 4) ^ (chunkZ >> 4) << 4) ^ world.getSeed());
         frequency.nextInt();
@@ -53,17 +53,15 @@ public final class MapGenFFDPillagerOutpost extends FFDSpacedStructure {
 
     @Override
     public BlockPos getNearestStructurePos(World level, BlockPos position, boolean unexplored) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(level, FFDStructureQueries.OUTPOST);
+        if (index != null) return index.locate(FFDStructureQueries.OUTPOST, "", position, unexplored, 100);
         world = level;
         return findNearestStructurePosBySpacing(level, this, position, SPACING, SEPARATION, SALT, false, 100, unexplored);
     }
 
     int addTerrain(int chunkX, int chunkZ, FFDStructureBeard.Builder builder) {
-        for (int nearbyX = chunkX - range; nearbyX <= chunkX + range; nearbyX++) {
-            for (int nearbyZ = chunkZ - range; nearbyZ <= chunkZ + range; nearbyZ++) {
-                StructureStart start = structureMap.get(ChunkPos.asLong(nearbyX, nearbyZ));
-                if (start instanceof FFDJigsawStructureStart) ((FFDJigsawStructureStart) start).addTerrain(builder);
-            }
-        }
+        FFDStructureStarts.addTerrain(structureMap, chunkX, chunkZ, range, false,
+                builder, FFDStructureBeard.Adjustment.THIN);
         return range;
     }
 }

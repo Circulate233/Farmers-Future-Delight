@@ -1,16 +1,16 @@
 package xy177.farmersfuturedelight.common.worldgen;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.math.MathHelper;
 import xy177.farmersfuturedelight.api.biome.VerticalBiomeRegistry;
 
 import javax.annotation.Nullable;
-import java.util.BitSet;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.BitSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 
 public final class WorldGenModernCarvers {
@@ -27,19 +27,12 @@ public final class WorldGenModernCarvers {
     private static final float CANYON_PROBABILITY = 0.01F;
 
     private final long worldSeed;
-    private final Map<Long, SourcePlan> sourcePlans = new LinkedHashMap<Long, SourcePlan>(512, 0.75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, SourcePlan> eldest) {
-            return size() > 512;
-        }
-    };
-    private final Map<Long, CarvingMask> carvingMasks =
-            new LinkedHashMap<Long, CarvingMask>(128, 0.75F, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, CarvingMask> eldest) {
-                    return size() > 128;
-                }
-            };
+    private static final int SOURCE_CAPACITY = 512;
+    private static final int MASK_CAPACITY = 128;
+    private final Long2ObjectLinkedOpenHashMap<SourcePlan> sourcePlans =
+            new Long2ObjectLinkedOpenHashMap<>(SOURCE_CAPACITY);
+    private final Long2ObjectLinkedOpenHashMap<CarvingMask> carvingMasks =
+            new Long2ObjectLinkedOpenHashMap<>(MASK_CAPACITY);
 
     public WorldGenModernCarvers(long worldSeed) {
         this.worldSeed = worldSeed;
@@ -51,26 +44,28 @@ public final class WorldGenModernCarvers {
 
     public synchronized CarvingMask maskForChunk(int chunkX, int chunkZ) {
         long key = ((long) chunkX & 0xFFFFFFFFL) | (long) chunkZ << 32;
-        CarvingMask cached = carvingMasks.get(key);
+        CarvingMask cached = carvingMasks.getAndMoveToLast(key);
         if (cached != null) {
             return cached;
         }
         BitSet mask = new BitSet(16 * 16 * HEIGHT);
         for (int sourceX = chunkX - SOURCE_RANGE; sourceX <= chunkX + SOURCE_RANGE; sourceX++) {
             for (int sourceZ = chunkZ - SOURCE_RANGE; sourceZ <= chunkZ + SOURCE_RANGE; sourceZ++) {
-                for (PlannedFeature feature : sourcePlan(sourceX, sourceZ).features) {
-                    feature.apply(mask, chunkX, chunkZ);
+                List<PlannedFeature> features = sourcePlan(sourceX, sourceZ).features;
+                for (int i = 0; i < features.size(); i++) {
+                    features.get(i).apply(mask, chunkX, chunkZ);
                 }
             }
         }
         CarvingMask created = new CarvingMask(mask);
         carvingMasks.put(key, created);
+        if (carvingMasks.size() > MASK_CAPACITY) carvingMasks.removeFirst();
         return created;
     }
 
     public synchronized SourcePlan sourcePlan(int sourceX, int sourceZ) {
         long key = ((long) sourceX & 0xFFFFFFFFL) | (long) sourceZ << 32;
-        SourcePlan cached = sourcePlans.get(key);
+        SourcePlan cached = sourcePlans.getAndMoveToLast(key);
         if (cached != null) {
             return cached;
         }
@@ -85,6 +80,7 @@ public final class WorldGenModernCarvers {
                 largeFeatureRandom(worldSeed + 2L, sourceX, sourceZ));
         SourcePlan created = new SourcePlan(features);
         sourcePlans.put(key, created);
+        if (sourcePlans.size() > SOURCE_CAPACITY) sourcePlans.removeFirst();
         return created;
     }
 
@@ -297,9 +293,13 @@ public final class WorldGenModernCarvers {
 
     public static BitSet applyMask(BitSet mask, Access access) {
         BitSet carvedPositions = new BitSet(16 * 16 * HEIGHT);
+        int first = mask.nextSetBit(0);
+        if (first < 0) return carvedPositions;
+        int bottom = blockYAt(first);
+        int top = Math.min(MAX_Y, blockYAt(mask.length() - 1));
         for (int localX = 0; localX < 16; localX++) {
             for (int localZ = 0; localZ < 16; localZ++) {
-                for (int y = MAX_Y; y >= MIN_Y; y--) {
+                for (int y = top; y >= bottom; y--) {
                     if (!mask.get(maskIndex(localX, y, localZ))) {
                         continue;
                     }
@@ -404,10 +404,13 @@ public final class WorldGenModernCarvers {
             }
             int cacheIndex = (xAxis ? 0 : 1) * 2 + (edge & 1);
             if (edgeEntries[cacheIndex] == null) {
-                List<Integer> values = new ArrayList<>();
+                IntArrayList values = new IntArrayList();
                 int fixed = edge & 15;
+                int first = bits.nextSetBit(0);
+                int bottom = first < 0 ? MAX_Y + 1 : blockYAt(first);
+                int top = blockYAt(bits.length() - 1);
                 for (int offset = 0; offset < 16; offset++) {
-                    for (int y = MIN_Y; y <= MAX_Y; y++) {
+                    for (int y = bottom; y <= top; y++) {
                         int localX = xAxis ? fixed : offset;
                         int localZ = xAxis ? offset : fixed;
                         if (bits.get(maskIndex(localX, y, localZ))) {
@@ -415,11 +418,7 @@ public final class WorldGenModernCarvers {
                         }
                     }
                 }
-                int[] result = new int[values.size()];
-                for (int i = 0; i < result.length; i++) {
-                    result[i] = values.get(i);
-                }
-                edgeEntries[cacheIndex] = result;
+                edgeEntries[cacheIndex] = values.toIntArray();
             }
             return edgeEntries[cacheIndex];
         }

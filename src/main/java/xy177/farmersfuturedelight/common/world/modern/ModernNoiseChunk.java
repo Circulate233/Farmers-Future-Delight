@@ -2,6 +2,9 @@ package xy177.farmersfuturedelight.common.world.modern;
 
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernWorldgenData;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 import java.util.concurrent.CancellationException;
 
 public final class ModernNoiseChunk {
@@ -11,7 +14,10 @@ public final class ModernNoiseChunk {
     private static final int GRID_HEIGHT = FFDModernWorldgenData.HEIGHT / HEIGHT + 1;
     private static final int GRID_SIZE = GRID_SIDE * GRID_HEIGHT * GRID_SIDE;
     private final double[][] values;
-    private final ModernNoiseContext neighborSource;
+    private final NodeSource neighborSource;
+    private final double[][] neighborNodes;
+    private final int[] neighborKeys;
+    private static final int NEIGHBOR_SLOTS = 128;
     private int neighborCell = -1;
     public final int chunkX;
     public final int chunkZ;
@@ -20,10 +26,42 @@ public final class ModernNoiseChunk {
         this(context, chunkX, chunkZ, false);
     }
 
+    ModernNoiseChunk(int chunkX, int chunkZ, DataInput in) throws IOException {
+        this.chunkX = chunkX;
+        this.chunkZ = chunkZ;
+        neighborSource = null;
+        neighborNodes = null;
+        neighborKeys = null;
+        values = new double[5][GRID_SIZE];
+        for (double[] field : values) {
+            for (int i = 0; i < GRID_SIZE; i++) {
+                double value = in.readDouble();
+                if (!Double.isFinite(value)) throw new IOException("Non-finite density node");
+                field[i] = value;
+            }
+        }
+    }
+
+    void writeFrozen(DataOutput out) throws IOException {
+        if (isNeighbor()) throw new IllegalStateException("Cannot checkpoint a neighbor sampler");
+        for (double[] field : values) for (double value : field) out.writeDouble(value);
+    }
+
     ModernNoiseChunk(ModernNoiseContext context, int chunkX, int chunkZ, boolean neighbor) {
+        this(context::node, chunkX, chunkZ, neighbor);
+    }
+
+    @FunctionalInterface
+    interface NodeSource {
+        double[] node(int blockX, int blockY, int blockZ);
+    }
+
+    ModernNoiseChunk(NodeSource context, int chunkX, int chunkZ, boolean neighbor) {
         this.chunkX = chunkX;
         this.chunkZ = chunkZ;
         neighborSource = neighbor ? context : null;
+        neighborNodes = neighbor ? new double[NEIGHBOR_SLOTS][] : null;
+        neighborKeys = neighbor ? new int[NEIGHBOR_SLOTS] : null;
         values = new double[5][neighbor ? index(1, 1, 1) + 1 : GRID_SIZE];
         if (neighbor) {
             checkInterrupted();
@@ -45,10 +83,28 @@ public final class ModernNoiseChunk {
         }
     }
 
-    private void sampleNode(ModernNoiseContext context, int gridX, int gridY, int gridZ, int target) {
-        double[] node = context.node((chunkX << 4) + gridX * WIDTH,
-            FFDModernWorldgenData.MIN_Y + gridY * HEIGHT, (chunkZ << 4) + gridZ * WIDTH);
+    private void sampleNode(NodeSource context, int gridX, int gridY, int gridZ, int target) {
+        double[] node;
+        if (neighborSource == null) {
+            node = readNode(context, gridX, gridY, gridZ);
+        } else {
+            // Adjacent cells share four corners. Retain the immutable field vectors only
+            // on this neighbor sampler, with a full tag to distinguish colliding slots.
+            int key = index(gridX, gridY, gridZ);
+            int slot = key & (NEIGHBOR_SLOTS - 1);
+            node = neighborNodes[slot];
+            if (node == null || neighborKeys[slot] != key) {
+                node = readNode(context, gridX, gridY, gridZ);
+                neighborNodes[slot] = node;
+                neighborKeys[slot] = key;
+            }
+        }
         for (int field = 0; field < values.length; field++) values[field][target] = node[field];
+    }
+
+    private double[] readNode(NodeSource context, int gridX, int gridY, int gridZ) {
+        return context.node((chunkX << 4) + gridX * WIDTH,
+            FFDModernWorldgenData.MIN_Y + gridY * HEIGHT, (chunkZ << 4) + gridZ * WIDTH);
     }
 
     boolean isNeighbor() {

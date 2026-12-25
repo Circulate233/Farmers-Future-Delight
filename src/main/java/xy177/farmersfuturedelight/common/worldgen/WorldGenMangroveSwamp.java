@@ -4,6 +4,7 @@ import java.util.Random;
 
 import net.minecraft.block.material.Material;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraftforge.event.terraingen.DecorateBiomeEvent;
 import net.minecraftforge.event.terraingen.TerrainGen;
@@ -28,28 +29,30 @@ public final class WorldGenMangroveSwamp {
         if (!TerrainGen.decorate(world, random, origin, DecorateBiomeEvent.Decorate.EventType.TREE)) {
             return;
         }
+        trees(world, origin, random);
+    }
+
+    static void trees(IBlockAccess area, BlockPos origin, Random random) {
         int startX = origin.getX() + 8;
         int startZ = origin.getZ() + 8;
         for (int attempt = 0; attempt < 25; attempt++) {
-            int x = startX + random.nextInt(16);
-            int z = startZ + random.nextInt(16);
-            BlockPos base = new BlockPos(x, world.getHeight(x, z), z);
-            if (world.getBiome(base) != FFDBiomes.MANGROVE_SWAMP) {
-                continue;
-            }
-            int depth = 0;
-            while (depth <= 5 && !world.getBlockState(base.down()).getMaterial().blocksMovement()) {
-                if (base.getY() <= FFDHeightHooks.minY(world)) {
-                    break;
+            FFDCanopyFeatures.attempt(area, () -> {
+                int x = startX + random.nextInt(16);
+                int z = startZ + random.nextInt(16);
+                BlockPos base = new BlockPos(x, FFDCanopyFeatures.height(area, x, z), z);
+                if (FFDFeatureAccess.biome(area, base) != FFDBiomes.MANGROVE_SWAMP) return;
+                int depth = 0;
+                while (depth <= 5 && !area.getBlockState(base.down()).getMaterial().blocksMovement()) {
+                    if (base.getY() <= FFDFeatureAccess.minY(area)) break;
+                    base = base.down();
+                    if (area.getBlockState(base).getMaterial() == Material.WATER) depth++;
                 }
-                base = base.down();
-                if (world.getBlockState(base).getMaterial() == Material.WATER) {
-                    depth++;
+                if (depth <= 5) {
+                    boolean tall = random.nextFloat() < 0.85F;
+                    if (area instanceof World) WorldGenMangroveTree.generate((World) area, random, base, tall);
+                    else WorldGenMangroveTree.generatePrivate((FFDFeature.Editor) area, random, base, tall);
                 }
-            }
-            if (depth <= 5) {
-                WorldGenMangroveTree.generate(world, random, base, random.nextFloat() < 0.85F);
-            }
+            });
         }
     }
 }

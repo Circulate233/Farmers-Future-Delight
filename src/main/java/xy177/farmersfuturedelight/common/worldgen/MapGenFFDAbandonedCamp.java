@@ -1,13 +1,11 @@
 package xy177.farmersfuturedelight.common.worldgen;
 
 import java.util.Map;
-import java.util.Random;
 import java.util.WeakHashMap;
 import java.util.function.IntBinaryOperator;
 import javax.annotation.Nullable;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
@@ -16,7 +14,7 @@ import net.minecraft.world.gen.structure.StructureStart;
 import xy177.farmersfuturedelight.FarmerFutureDelight;
 
 final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
-    private static final String NAME = "FFDAbandonedCamp";
+    private static final String NAME = FFDStructureQueries.CAMP;
     private static final String ID = "abandoned_camp";
     private static final int SPACING = 37;
     private static final int SEPARATION = 8;
@@ -28,8 +26,9 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
     };
     private static final Map<World, MapGenFFDAbandonedCamp> GENERATORS = new WeakHashMap<>();
 
-    private MapGenFFDAbandonedCamp() {
+    MapGenFFDAbandonedCamp() {
         super(SPACING, SEPARATION, SALT);
+        structureMap = FFDStructureStarts.index(structureMap, true);
         range = 6;
     }
 
@@ -69,8 +68,12 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
                 default: break;
             }
         } else if (!FarmerFutureDelight.MODID.equals(namespace)) return "";
-        for (String variant : VARIANTS) if (path.equals(variant)) return variant;
-        return "";
+        return isVariant(path) ? path : "";
+    }
+
+    static boolean isVariant(String name) {
+        for (String variant : VARIANTS) if (variant.equals(name)) return true;
+        return false;
     }
 
     @Nullable
@@ -81,7 +84,13 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
             path = path.substring(path.indexOf(':') + 1);
         }
         if (ID.equalsIgnoreCase(path)) return "";
-        for (String variant : VARIANTS) if ((ID + '_' + variant).equalsIgnoreCase(path)) return variant;
+        if (!path.regionMatches(true, 0, ID + "_", 0, ID.length() + 1)) return null;
+        int offset = ID.length() + 1;
+        for (String variant : VARIANTS) {
+            if (path.length() == offset + variant.length() && path.regionMatches(true, offset, variant, 0, variant.length())) {
+                return variant;
+            }
+        }
         return null;
     }
 
@@ -106,37 +115,45 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
     }
 
     static void populate(World world, int chunkX, int chunkZ) {
+        if (FFDStructureQueries.binding(world, NAME) != null) return;
         MapGenFFDAbandonedCamp generator = generator(world);
         if (generator == null) return;
         generator.generate(world, chunkX, chunkZ, null);
-        generator.generateStructure(world, new Random(world.getSeed() ^ (long) chunkX * 341873128712L
-                ^ (long) chunkZ * 132897987541L ^ SALT), new ChunkPos(chunkX, chunkZ));
+        generator.populateStarts(world, chunkX, chunkZ);
     }
 
     static int addTerrain(World world, int chunkX, int chunkZ, FFDStructureBeard.Builder builder) {
+        if (FFDStructureQueries.binding(world, NAME) != null) return -1;
         MapGenFFDAbandonedCamp generator = generator(world);
         if (generator == null) return -1;
         generator.generate(world, chunkX, chunkZ, null);
-        for (int z = chunkZ - generator.range; z <= chunkZ + generator.range; z++) {
-            for (int x = chunkX - generator.range; x <= chunkX + generator.range; x++) {
-                StructureStart start = generator.structureMap.get(ChunkPos.asLong(x, z));
-                if (start instanceof FFDJigsawStructureStart) ((FFDJigsawStructureStart) start).addTerrain(builder);
-            }
-        }
+        FFDStructureStarts.addTerrain(generator.structureMap, chunkX, chunkZ, generator.range, true,
+                builder, FFDStructureBeard.Adjustment.THIN);
         return generator.range;
     }
 
     @Nullable
     static BlockPos locate(World world, String name, BlockPos origin, boolean unexplored, int radius) {
-        MapGenFFDAbandonedCamp generator = generator(world);
+        return locate(world, name, origin, unexplored, radius, false);
+    }
+
+    @Nullable
+    static BlockPos locate(World world, String name, BlockPos origin, boolean unexplored, int radius, boolean explorationMap) {
         String variant = requestedVariant(name);
-        return generator == null || variant == null ? null : generator.find(world, origin, variant, unexplored, radius);
+        if (variant == null) return null;
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.locate(NAME, variant, origin, unexplored, radius, explorationMap);
+        MapGenFFDAbandonedCamp generator = generator(world);
+        return generator == null ? null : generator.search(world, origin, variant, unexplored, radius, explorationMap);
     }
 
     static boolean inside(World world, String name, BlockPos pos) {
-        MapGenFFDAbandonedCamp generator = generator(world);
         String variant = requestedVariant(name);
-        if (generator == null || variant == null) return false;
+        if (variant == null) return false;
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.inside(NAME, variant, pos, false);
+        MapGenFFDAbandonedCamp generator = generator(world);
+        if (generator == null) return false;
         generator.generate(world, pos.getX() >> 4, pos.getZ() >> 4, null);
         StructureStart start = generator.getStructureAt(pos);
         return start != null && (variant.isEmpty() || variant.equals(generator.biomeVariant(
@@ -155,10 +172,17 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
 
     @Nullable
     public BlockPos find(World world, BlockPos origin, String variant, boolean unexplored, int radius) {
+        FFDStructureQueries.Binding index = FFDStructureQueries.binding(world, NAME);
+        if (index != null) return index.locate(NAME, variant, origin, unexplored, radius);
+        return search(world, origin, variant, unexplored, radius, false);
+    }
+
+    @Nullable
+    private BlockPos search(World world, BlockPos origin, String variant, boolean unexplored, int radius, boolean explorationMap) {
         int regionX = Math.floorDiv(origin.getX() >> 4, SPACING);
         int regionZ = Math.floorDiv(origin.getZ() >> 4, SPACING);
         this.world = world;
-        FFDStructureMapReferences references = unexplored ? FFDStructureMapReferences.get(world) : null;
+        FFDStructureMapReferences references = explorationMap && unexplored ? FFDStructureMapReferences.get(world) : null;
         for (int ring = 0; ring <= radius; ring++) {
             BlockPos closest = null;
             StructureStart selected = null;
@@ -170,7 +194,8 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
                     int candidateZ = (int) (candidate >> 32);
                     String biome = biomeVariant(candidateX, candidateZ);
                     if (biome.isEmpty() || !variant.isEmpty() && !variant.equals(biome)
-                            || references != null && references.contains(NAME, candidateX, candidateZ)) continue;
+                            || references != null && references.contains(NAME, candidateX, candidateZ)
+                            || unexplored && !explorationMap && world.isChunkGeneratedAt(candidateX, candidateZ)) continue;
                     generate(world, candidateX, candidateZ, null);
                     StructureStart start = structureMap.get(candidate);
                     if (start == null || !start.isSizeableStructure()) continue;
@@ -196,7 +221,7 @@ final class MapGenFFDAbandonedCamp extends FFDSpacedStructure {
     }
 
     @Override
-    protected boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
+    public boolean canSpawnStructureAtCoords(int chunkX, int chunkZ) {
         return isRegionCandidate(chunkX, chunkZ) && !biomeVariant(chunkX, chunkZ).isEmpty();
     }
 

@@ -30,6 +30,7 @@ import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeSampler;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiomeZoomer;
 import xy177.farmersfuturedelight.common.world.noise.FFDXoroshiroRandom;
 import xy177.farmersfuturedelight.common.world.terrain.FFDBiomeTerrainBridge;
+import xy177.farmersfuturedelight.common.world.terrain.FFDModernSurfaceRules;
 import xy177.farmersfuturedelight.common.world.terrain.FFDModernWorldgenData;
 import xy177.farmersfuturedelight.common.world.terrain.SurfaceBiomeTests;
 import xy177.farmersfuturedelight.common.world.terrain.SurfaceBiomeWindow;
@@ -191,29 +192,28 @@ public final class ModernSurfaceStage {
     public void applyFrozenOceanTerrain(ModernTerrainBuffer chunk, SurfaceStateReader stateReader,
                                          FFDBiomeTerrainBridge terrainBridge, int[] heights,
                                          int startX, int startZ) {
-        double[] surfaceNoise = legacySurfaceNoise.getRegion(null, startX, startZ,
-                16, 16, 0.0625D, 0.0625D, 1.0D);
-        int seaLevel = FFDModernWorldgenData.SEA_LEVEL;
+        FFDModernSurfaceRules.SurfaceInput extended = chunk.extendedSurface();
+        double[] surfaceNoise = extended == null ? legacySurfaceNoise.getRegion(null, startX, startZ,
+                16, 16, 0.0625D, 0.0625D, 1.0D) : null;
+        int seaLevel = chunk.seaLevel();
         for (int localX = 0; localX < 16; localX++) {
             for (int localZ = 0; localZ < 16; localZ++) {
                 int blockX = startX + localX;
                 int blockZ = startZ + localZ;
-                if (!terrainBridge.isFrozenOcean(blockX, blockZ)) {
-                    continue;
-                }
-                double noiseValue = surfaceNoise[localZ * 16 + localX];
-                double iceNoise = Math.min(Math.abs(noiseValue),
-                        frozenIceNoise.getValue(blockX * 0.1D, blockZ * 0.1D));
-                if (iceNoise <= 1.8D) {
-                    continue;
-                }
-                double upperIce = iceNoise * iceNoise * 1.2D;
-                upperIce = Math.min(upperIce, Math.ceil(Math.abs(frozenPillarNoise.getValue(
-                        blockX * 0.09765625D, blockZ * 0.09765625D)) * 40.0D) + 14.0D);
-                BlockPos pos = new BlockPos(blockX, 63, blockZ);
-                Biome biome = chunk.getBiome(pos);
-                if (biome.getTemperature(pos) > 0.1F) {
-                    upperIce -= 2.0D;
+                double upperIce;
+                if (extended != null) {
+                    upperIce = extended.iceHeight(localX, localZ);
+                } else {
+                    if (!terrainBridge.isFrozenOcean(blockX, blockZ)) continue;
+                    double noiseValue = surfaceNoise[localZ * 16 + localX];
+                    double iceNoise = Math.min(Math.abs(noiseValue),
+                            frozenIceNoise.getValue(blockX * 0.1D, blockZ * 0.1D));
+                    if (iceNoise <= 1.8D) continue;
+                    upperIce = Math.min(iceNoise * iceNoise * 1.2D, Math.ceil(Math.abs(frozenPillarNoise.getValue(
+                            blockX * 0.09765625D, blockZ * 0.09765625D)) * 40.0D) + 14.0D);
+                    BlockPos pos = new BlockPos(blockX, 63, blockZ);
+                    if (chunk.structureInputs != null) chunk.structureInputs.frozenColumn(pos);
+                    if (chunk.getBiome(pos).getTemperature(pos) > 0.1F) upperIce -= 2.0D;
                 }
                 if (upperIce <= 2.0D) {
                     continue;
@@ -764,6 +764,7 @@ public final class ModernSurfaceStage {
 
     private final class Context {
         private final SurfaceBiomeTests biomeTests = new SurfaceBiomeTests(this::matchesSurfaceBiome);
+        private final ModernTerrainBuffer chunk;
         private final Biome[] biomes;
         private final FFDVerticalBiomeData verticalBiomes;
         private final FFDBiomeTerrainBridge terrainBridge;
@@ -799,6 +800,7 @@ public final class ModernSurfaceStage {
         private Context(ModernTerrainBuffer chunk, Biome[] biomes, FFDVerticalBiomeData verticalBiomes,
                         FFDBiomeTerrainBridge terrainBridge, int[] heights,
                         int startX, int startZ, FFDChunkLoadProgress progress) {
+            this.chunk = chunk;
             this.progress = progress;
             this.biomes = biomes;
             this.verticalBiomes = verticalBiomes;
@@ -924,7 +926,7 @@ public final class ModernSurfaceStage {
                 return target.equals(biomeId);
             }
             if (surfaceSample == null) {
-                surfaceSample = terrainBridge.sample(blockX, blockZ);
+                surfaceSample = chunk.surfaceSample(terrainBridge, blockX, blockZ);
             }
             return terrainBridge.matchesModernBiome(surfaceSample, target);
         }

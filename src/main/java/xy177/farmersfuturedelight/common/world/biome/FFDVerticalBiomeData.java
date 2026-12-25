@@ -105,7 +105,7 @@ public final class FFDVerticalBiomeData {
         biomes = new byte[ENTRY_COUNT];
     }
 
-    FFDVerticalBiomeData copy() {
+    public FFDVerticalBiomeData copy() {
         return new FFDVerticalBiomeData(this);
     }
 
@@ -132,13 +132,21 @@ public final class FFDVerticalBiomeData {
     }
 
     static int overrideIndex(BlockPos pos) {
-        return (pos.getY() >> 2) * CELLS_X * CELLS_Z
-                + ((pos.getZ() & 15) >> 2) * CELLS_X + ((pos.getX() & 15) >> 2);
+        return overrideIndex(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private static int overrideIndex(int x, int y, int z) {
+        return (y >> 2) * CELLS_X * CELLS_Z + ((z & 15) >> 2) * CELLS_X + ((x & 15) >> 2);
     }
 
     @Nullable
     public ResourceLocation getOverride(BlockPos pos) {
-        return overrides == null ? null : overrides.get(overrideIndex(pos));
+        return getOverride(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    @Nullable
+    public ResourceLocation getOverride(int x, int y, int z) {
+        return overrides == null ? null : overrides.get(overrideIndex(x, y, z));
     }
 
     public static FFDVerticalBiomeData readNaturalBiomes(NBTTagCompound data) {
@@ -267,7 +275,7 @@ public final class FFDVerticalBiomeData {
         return palette.length == 1 && palette[0] == FFDVerticalBiome.NONE;
     }
 
-    boolean hasMountains() {
+    public boolean hasMountains() {
         for (int i = 0; i < palette.length; i++) {
             if (palette[i].isMountain() && (paletteCounts == null || paletteCounts[i] > 0)) return true;
         }

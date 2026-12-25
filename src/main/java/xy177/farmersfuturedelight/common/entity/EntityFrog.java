@@ -1,9 +1,9 @@
 package xy177.farmersfuturedelight.common.entity;
 
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import xy177.farmersfuturedelight.common.FFDConfig;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import javax.annotation.Nullable;
@@ -65,7 +65,7 @@ public final class EntityFrog extends EntityAnimal {
     private static final DataParameter<Byte> ACTION = EntityDataManager.createKey(EntityFrog.class, DataSerializers.BYTE);
     private static final DataParameter<String> EXTERNAL_VARIANT =
             EntityDataManager.createKey(EntityFrog.class, DataSerializers.STRING);
-    private static final Set<String> COLD_BIOMES = new HashSet<>(Arrays.asList("ice_flats", "ice_mountains", "mutated_ice_flats",
+    private static final Set<String> COLD_BIOMES = new ObjectOpenHashSet<>(Arrays.asList("ice_flats", "ice_mountains", "mutated_ice_flats",
             "cold_beach", "taiga_cold", "taiga_cold_hills", "mutated_taiga_cold", "frozen_river", "frozen_ocean",
             "snowy_plains", "snowy_taiga", "ice_spikes", "snowy_beach", "deep_frozen_ocean", "snowy_slopes",
             "frozen_peaks", "jagged_peaks", "grove", "deep_dark", "ice_caves"));
@@ -232,7 +232,7 @@ public final class EntityFrog extends EntityAnimal {
     }
 
     public Variant getVariant() {
-        return Variant.values()[dataManager.get(VARIANT)];
+        return Variant.byOrdinal(dataManager.get(VARIANT));
     }
 
     public ResourceLocation getVariantId() {
@@ -299,8 +299,15 @@ public final class EntityFrog extends EntityAnimal {
     public enum Variant {
         TEMPERATE("temperate"), WARM("warm"), COLD("cold");
 
+        private static final Variant[] VALUES = values();
+        public static final int COUNT = VALUES.length;
+
         public final String id;
         private final ResourceLocation registryName;
+
+        public static Variant byOrdinal(int ordinal) {
+            return VALUES[ordinal];
+        }
 
         Variant(String id) {
             this.id = id;
@@ -313,7 +320,7 @@ public final class EntityFrog extends EntityAnimal {
 
         @Nullable
         public static Variant byName(String name) {
-            for (Variant variant : values()) {
+            for (Variant variant : VALUES) {
                 if (variant.id.equals(name) || variant.registryName.toString().equals(name)) return variant;
             }
             return null;
@@ -498,7 +505,9 @@ public final class EntityFrog extends EntityAnimal {
                     playSound(FFDSounds.FROG_TONGUE, 2.0F, 1.0F);
                     tongueTicks = 1;
                     Vec3d pull = new Vec3d(posX - prey.posX, posY - prey.posY, posZ - prey.posZ).normalize();
-                    prey.setVelocity(pull.x * 0.75D, pull.y * 0.75D, pull.z * 0.75D);
+                    prey.motionX = pull.x * 0.75D;
+                    prey.motionY = pull.y * 0.75D;
+                    prey.motionZ = pull.z * 0.75D;
                 } else if (time % 10 == 1) {
                     getNavigator().tryMoveToEntityLiving(prey, 1.25D);
                 }
@@ -568,7 +577,9 @@ public final class EntityFrog extends EntityAnimal {
             rotationYaw = (float) Math.toDegrees(MathHelper.atan2(-launch.x, launch.z));
             renderYawOffset = rotationYaw;
             rotationYawHead = rotationYaw;
-            setVelocity(launch.x, launch.y, launch.z);
+            motionX = launch.x;
+            motionY = launch.y;
+            motionZ = launch.z;
             isAirBorne = true;
             startAction(JUMP, 40);
             playSound(FFDSounds.FROG_LONG_JUMP, 1.0F, 1.0F);

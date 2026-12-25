@@ -1,14 +1,16 @@
 package xy177.farmersfuturedelight.common.worldgen;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
 import com.google.common.base.Optional;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.properties.IProperty;
@@ -18,6 +20,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import xy177.farmersfuturedelight.common.FFDCompat;
 import xy177.farmersfuturedelight.common.FFDConfig;
+import xy177.farmersfuturedelight.common.FFDMapIterators;
 import xy177.farmersfuturedelight.common.block.BlockAmethystCluster;
 import xy177.farmersfuturedelight.common.registry.FFDBlocks;
 import xy177.farmersfuturedelight.common.registry.FFDItems;
@@ -35,7 +38,6 @@ public final class WorldGenAmethystGeodes {
     private static final double NOISE_MULTIPLIER = 0.05D;
     private static final long FEATURE_SALT = 0x4F9939F508L;
     private static final int LEGACY_SHAPE_CACHE_SIZE = 16;
-    private static final EnumFacing[] DIRECTIONS = EnumFacing.values();
 
     private final long worldSeed;
     private final long xSeed;
@@ -46,13 +48,8 @@ public final class WorldGenAmethystGeodes {
     private final IBlockState calcite;
     private final IBlockState smoothBasalt;
     private final IBlockState[] crystals;
-    private final Map<Long, GeodeShape> legacyShapes = new LinkedHashMap<Long, GeodeShape>(
-            LEGACY_SHAPE_CACHE_SIZE, 0.75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, GeodeShape> eldest) {
-            return size() > LEGACY_SHAPE_CACHE_SIZE;
-        }
-    };
+    private final Long2ObjectLinkedOpenHashMap<GeodeShape> legacyShapes =
+            new Long2ObjectLinkedOpenHashMap<>(LEGACY_SHAPE_CACHE_SIZE);
 
     public WorldGenAmethystGeodes(long worldSeed) {
         this.worldSeed = worldSeed;
@@ -111,7 +108,7 @@ public final class WorldGenAmethystGeodes {
                 + (pointCount > 3 ? layerAdjustment : 0.0D));
         boolean generateCrack = random.nextFloat() < FFDConfig.amethystGeodeCrackChance;
 
-        List<Point> points = new ArrayList<>(pointCount);
+        ObjectArrayList<Point> points = new ObjectArrayList<>(pointCount);
         int invalidPoints = 0;
         for (int i = 0; i < pointCount; i++) {
             BlockPos pointPos = origin.add(
@@ -129,7 +126,7 @@ public final class WorldGenAmethystGeodes {
                     FFDConfig.amethystGeodePointOffsetMax)));
         }
 
-        List<BlockPos> crackPoints = new ArrayList<>(3);
+        ObjectArrayList<BlockPos> crackPoints = new ObjectArrayList<>(3);
         if (generateCrack) {
             int crackOffset = pointCount * 2 + 1;
             switch (random.nextInt(4)) {
@@ -150,30 +147,27 @@ public final class WorldGenAmethystGeodes {
 
         GeodeShape shape = validatePoints ? null : legacyShape(
                 sourceKey, origin, points, crackPoints, basaltLayer);
-        Map<BlockPos, IBlockState> staged = new LinkedHashMap<>();
+        Map<BlockPos, IBlockState> staged = new Object2ObjectLinkedOpenHashMap<>(256);
         Set<BlockPos> openedCracks = new HashSet<>();
-        List<BlockPos> potentialCrystals = new ArrayList<>();
+        ObjectArrayList<BlockPos> potentialCrystals = new ObjectArrayList<>();
         int index = 0;
         for (int x = origin.getX() - SCAN_RADIUS; x <= origin.getX() + SCAN_RADIUS; x++) {
             for (int y = origin.getY() - SCAN_RADIUS; y <= origin.getY() + SCAN_RADIUS; y++) {
                 for (int z = origin.getZ() - SCAN_RADIUS; z <= origin.getZ() + SCAN_RADIUS; z++) {
                     int sampleIndex = index++;
-                    BlockPos pos = shape == null ? new BlockPos(x, y, z) : null;
                     double noise = shape == null ? shapeNoise.sample(x, y, z) * NOISE_MULTIPLIER : 0.0D;
                     double shellPotential = shape == null
-                            ? potential(pos, points, noise) : shape.shell[sampleIndex];
+                            ? potential(x, y, z, points, noise) : shape.shell[sampleIndex];
                     if (shellPotential < basaltLayer) {
                         continue;
                     }
-                    if (pos == null) {
-                        pos = new BlockPos(x, y, z);
-                    }
+                    BlockPos pos = new BlockPos(x, y, z);
                     if (shellPotential >= innerAir) {
                         stage(access, staged, pos, Blocks.AIR.getDefaultState());
                         continue;
                     }
                     if (generateCrack && (shape == null
-                            ? potential(pos, crackPoints, CRACK_POINT_OFFSET, noise)
+                            ? potential(x, y, z, crackPoints, CRACK_POINT_OFFSET, noise)
                             : shape.cracks[sampleIndex]) >= crackSize) {
                         stage(access, staged, pos, Blocks.AIR.getDefaultState());
                         openedCracks.add(pos);
@@ -194,7 +188,9 @@ public final class WorldGenAmethystGeodes {
             }
         }
 
-        for (BlockPos supportPos : potentialCrystals) {
+        Object[] supports = potentialCrystals.elements();
+        for (int i = 0, count = potentialCrystals.size(); i < count; i++) {
+            BlockPos supportPos = (BlockPos) supports[i];
             if (!validatePoints && (!access.isTargetChunk(supportPos)
                     || stateAt(access, staged, supportPos).getBlock() != buddingAmethyst.getBlock())) {
                 continue;
@@ -203,7 +199,7 @@ public final class WorldGenAmethystGeodes {
             if (crystal == null) {
                 continue;
             }
-            for (EnumFacing direction : DIRECTIONS) {
+            for (EnumFacing direction : EnumFacing.VALUES) {
                 BlockPos placePos = supportPos.offset(direction);
                 IBlockState placeState = stateAt(access, staged, placePos);
                 if (!canClusterGrowAt(placeState)) {
@@ -223,7 +219,7 @@ public final class WorldGenAmethystGeodes {
 
     public GeodeShape legacyShape(long sourceKey, BlockPos origin, List<Point> points,
                                    List<BlockPos> crackPoints, double basaltLayer) {
-        GeodeShape shape = legacyShapes.get(sourceKey);
+        GeodeShape shape = legacyShapes.getAndMoveToLast(sourceKey);
         if (shape != null && shape.matches(origin, points, crackPoints, basaltLayer)) {
             return shape;
         }
@@ -234,24 +230,26 @@ public final class WorldGenAmethystGeodes {
         for (int x = origin.getX() - SCAN_RADIUS; x <= origin.getX() + SCAN_RADIUS; x++) {
             for (int y = origin.getY() - SCAN_RADIUS; y <= origin.getY() + SCAN_RADIUS; y++) {
                 for (int z = origin.getZ() - SCAN_RADIUS; z <= origin.getZ() + SCAN_RADIUS; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
                     double noise = shapeNoise.sample(x, y, z) * NOISE_MULTIPLIER;
-                    shell[index] = potential(pos, points, noise);
+                    shell[index] = potential(x, y, z, points, noise);
                     if (cracks != null && shell[index] >= basaltLayer) {
-                        cracks[index] = potential(pos, crackPoints, CRACK_POINT_OFFSET, noise);
+                        cracks[index] = potential(x, y, z, crackPoints, CRACK_POINT_OFFSET, noise);
                     }
                     index++;
                 }
             }
         }
         shape = new GeodeShape(origin, points, crackPoints, basaltLayer, shell, cracks);
-        legacyShapes.put(sourceKey, shape);
+        legacyShapes.putAndMoveToLast(sourceKey, shape);
+        if (legacyShapes.size() > LEGACY_SHAPE_CACHE_SIZE) legacyShapes.removeFirst();
         return shape;
     }
 
     public static void commit(Access access, Map<BlockPos, IBlockState> staged,
                                Set<BlockPos> openedCracks) {
-        for (Map.Entry<BlockPos, IBlockState> entry : staged.entrySet()) {
+        for (Iterator<? extends Map.Entry<BlockPos, IBlockState>> it = FFDMapIterators.fastIterator(staged);
+             it.hasNext(); ) {
+            Map.Entry<BlockPos, IBlockState> entry = it.next();
             BlockPos pos = entry.getKey();
             if (!access.isTargetChunk(pos)) {
                 continue;
@@ -263,7 +261,7 @@ public final class WorldGenAmethystGeodes {
             }
         }
         for (BlockPos crack : openedCracks) {
-            for (EnumFacing direction : DIRECTIONS) {
+            for (EnumFacing direction : EnumFacing.VALUES) {
                 BlockPos adjacent = crack.offset(direction);
                 if (!access.isTargetChunk(adjacent)) {
                     continue;
@@ -321,22 +319,34 @@ public final class WorldGenAmethystGeodes {
     }
 
     public static double potential(BlockPos pos, List<Point> points, double noise) {
+        return potential(pos.getX(), pos.getY(), pos.getZ(), points, noise);
+    }
+
+    private static double potential(int x, int y, int z, List<Point> points, double noise) {
         double sum = 0.0D;
-        for (Point point : points) {
-            double dx = pos.getX() - point.pos.getX();
-            double dy = pos.getY() - point.pos.getY();
-            double dz = pos.getZ() - point.pos.getZ();
+        Object[] array = points instanceof ObjectArrayList ? ((ObjectArrayList<?>) points).elements() : null;
+        for (int i = 0, count = points.size(); i < count; i++) {
+            Point point = array == null ? points.get(i) : (Point) array[i];
+            double dx = x - point.pos.getX();
+            double dy = y - point.pos.getY();
+            double dz = z - point.pos.getZ();
             sum += inverseSqrt(dx * dx + dy * dy + dz * dz + point.offset) + noise;
         }
         return sum;
     }
 
     public static double potential(BlockPos pos, List<BlockPos> points, int offset, double noise) {
+        return potential(pos.getX(), pos.getY(), pos.getZ(), points, offset, noise);
+    }
+
+    private static double potential(int x, int y, int z, List<BlockPos> points, int offset, double noise) {
         double sum = 0.0D;
-        for (BlockPos point : points) {
-            double dx = pos.getX() - point.getX();
-            double dy = pos.getY() - point.getY();
-            double dz = pos.getZ() - point.getZ();
+        Object[] array = points instanceof ObjectArrayList ? ((ObjectArrayList<?>) points).elements() : null;
+        for (int i = 0, count = points.size(); i < count; i++) {
+            BlockPos point = array == null ? points.get(i) : (BlockPos) array[i];
+            double dx = x - point.getX();
+            double dy = y - point.getY();
+            double dz = z - point.getZ();
             sum += inverseSqrt(dx * dx + dy * dy + dz * dz + offset) + noise;
         }
         return sum;
@@ -451,14 +461,19 @@ public final class WorldGenAmethystGeodes {
 
         public boolean matches(BlockPos candidateOrigin, List<Point> candidatePoints,
                                 List<BlockPos> candidateCracks, double candidateBasaltLayer) {
+            int count = points.size();
             if (!origin.equals(candidateOrigin) || basaltLayer != candidateBasaltLayer
-                    || points.size() != candidatePoints.size()
+                    || count != candidatePoints.size()
                     || !crackPoints.equals(candidateCracks)) {
                 return false;
             }
-            for (int index = 0; index < points.size(); index++) {
-                if (!points.get(index).pos.equals(candidatePoints.get(index).pos)
-                        || points.get(index).offset != candidatePoints.get(index).offset) {
+            Object[] stored = points instanceof ObjectArrayList ? ((ObjectArrayList<?>) points).elements() : null;
+            Object[] current = candidatePoints instanceof ObjectArrayList
+                    ? ((ObjectArrayList<?>) candidatePoints).elements() : null;
+            for (int i = 0; i < count; i++) {
+                Point a = stored == null ? points.get(i) : (Point) stored[i];
+                Point b = current == null ? candidatePoints.get(i) : (Point) current[i];
+                if (!a.pos.equals(b.pos) || a.offset != b.offset) {
                     return false;
                 }
             }

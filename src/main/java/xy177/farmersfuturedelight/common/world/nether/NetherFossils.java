@@ -19,6 +19,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
+import xy177.farmersfuturedelight.common.FFDEnumValues;
 import xy177.farmersfuturedelight.common.registry.FFDBlocks;
 import xy177.farmersfuturedelight.common.registry.FFDItems;
 import xy177.farmersfuturedelight.common.world.biome.FFDVerticalBiome;
@@ -145,7 +146,7 @@ final class NetherFossils {
     }
 
     public Fossil fossil(Random random, int x, int y, int z) {
-        Rotation rotation = Rotation.values()[random.nextInt(4)];
+        Rotation rotation = FFDEnumValues.rotation(random.nextInt(4));
         Template template = TEMPLATES.get(random.nextInt(TEMPLATES.size()));
         List<Bone> bones = new ArrayList<>(template.bones.size());
         for (Bone bone : template.bones) {
@@ -172,7 +173,7 @@ final class NetherFossils {
             boolean occupied = bones.stream().anyMatch(bone -> bone.x == ghastX && bone.y == 0 && bone.z == ghastZ);
             if (!occupied) {
                 ghast = new Bone(ghastX, 0, ghastZ, FFDBlocks.DRIED_GHAST.getDefaultState()
-                        .withRotation(Rotation.values()[placement.nextInt(4)]));
+                        .withRotation(FFDEnumValues.rotation(placement.nextInt(4))));
             }
         }
         StructureBoundingBox bounds = new StructureBoundingBox(x + minX, y, z + minZ,

@@ -10,7 +10,7 @@ import xy177.farmersfuturedelight.common.world.terrain.FFDModernWorldgenData;
 import xy177.farmersfuturedelight.common.world.terrain.FFDNoiseRouter;
 
 public final class FFDVerticalBiomeSampler {
-    private static final int CURRENT_CAVE_GENERATION = 2;
+    public static final int CURRENT_CAVE_GENERATION = 2;
     private static final int MAX_CACHED_CHUNKS = 256;
     private static final int MAX_PREDICTED_COLUMNS = MAX_CACHED_CHUNKS
         * FFDVerticalBiomeData.CELLS_X * FFDVerticalBiomeData.CELLS_Z;
@@ -119,7 +119,7 @@ public final class FFDVerticalBiomeSampler {
         return generated;
     }
 
-    FFDVerticalBiome predictBiome(int quartX, int quartY, int quartZ) {
+    public FFDVerticalBiome predictBiome(int quartX, int quartY, int quartZ) {
         int cellY = quartY - FFDModernWorldgenData.MIN_Y / FFDVerticalBiomeData.CELL_SIZE;
         if (cellY < 0 || cellY >= FFDVerticalBiomeData.CELLS_Y) return FFDVerticalBiome.NONE;
         long key = chunkKey(quartX, quartZ);

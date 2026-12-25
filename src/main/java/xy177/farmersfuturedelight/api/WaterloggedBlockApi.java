@@ -545,13 +545,17 @@ public final class WaterloggedBlockApi {
                 : Blocks.AIR.getDefaultState();
     }
 
-    public static boolean restoreFluid(World world, BlockPos pos, IBlockState state, int flags) {
-        IBlockState replacement = getReplacementState(world, pos, state);
+    public static IBlockState restoredFluidState(IBlockState replacement) {
         Block block = replacement.getBlock();
         if (block == Blocks.WATER || block == Blocks.LAVA) {
-            replacement = BlockLiquid.getFlowingBlock(replacement.getMaterial()).getDefaultState()
+            return BlockLiquid.getFlowingBlock(replacement.getMaterial()).getDefaultState()
                     .withProperty(BlockLiquid.LEVEL, replacement.getValue(BlockLiquid.LEVEL));
         }
+        return replacement;
+    }
+
+    public static boolean restoreFluid(World world, BlockPos pos, IBlockState state, int flags) {
+        IBlockState replacement = restoredFluidState(getReplacementState(world, pos, state));
         boolean changed = world.setBlockState(pos, replacement, flags);
         if (changed) {
             FFDFluidloggedData.set(world, pos, null);

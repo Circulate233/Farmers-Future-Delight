@@ -31,6 +31,7 @@ import xy177.farmersfuturedelight.common.registry.FFDStats;
 import xy177.farmersfuturedelight.common.tile.TileEntityBell;
 
 public class BlockBell extends BlockContainer {
+    private static final BellAttachment[] ATTACHMENTS = BellAttachment.values();
     public static final PropertyDirection FACING =
             PropertyDirection.create("facing", EnumFacing.Plane.HORIZONTAL);
     public static final PropertyEnum<BellAttachment> ATTACHMENT =
@@ -106,7 +107,7 @@ public class BlockBell extends BlockContainer {
     public IBlockState getStateFromMeta(int metadata) {
         return getDefaultState()
                 .withProperty(FACING, EnumFacing.getHorizontal(metadata & 3))
-                .withProperty(ATTACHMENT, BellAttachment.values()[(metadata >> 2) & 3]);
+                .withProperty(ATTACHMENT, ATTACHMENTS[(metadata >> 2) & 3]);
     }
 
     @Override
@@ -117,7 +118,7 @@ public class BlockBell extends BlockContainer {
 
     @Override
     public boolean canPlaceBlockAt(World world, BlockPos pos) {
-        for (EnumFacing facing : EnumFacing.values()) {
+        for (EnumFacing facing : EnumFacing.VALUES) {
             if (isSolidSupport(world, pos.offset(facing), facing.getOpposite())) {
                 return true;
             }

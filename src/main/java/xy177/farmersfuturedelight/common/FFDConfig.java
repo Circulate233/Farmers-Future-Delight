@@ -359,6 +359,7 @@ public final class FFDConfig {
     public static volatile String[] waterloggingAdditionalBlocks = new String[0];
     private static volatile FFDConfiguration configuration;
     private static volatile int configurationRevision;
+    private static volatile long generationEpoch;
 
     public static FFDConfiguration configuration() {
         return configuration;
@@ -799,6 +800,10 @@ public final class FFDConfig {
             FFDConfiguration.categoryOf(config, CATEGORY_GAMEPLAY, "drownedTransformationMobs").get("drownedTransformationMobs").set(normalized);
         }
         return normalized;
+    }
+
+    public static long generationEpoch() {
+        return generationEpoch;
     }
 
     public static int configurationRevision() {
@@ -1683,6 +1688,7 @@ public final class FFDConfig {
     }
 
     public static synchronized void load(File file) {
+        generationEpoch++;
         configurationFile = file;
         FFDConfiguration config = new FFDConfiguration(file);
         config.prepare();

@@ -37,6 +37,7 @@ import xy177.farmersfuturedelight.common.FFDCreativeTab;
 import xy177.farmersfuturedelight.common.registry.FFDBlocks;
 import xy177.farmersfuturedelight.common.registry.FFDItems;
 import xy177.farmersfuturedelight.common.registry.FFDSounds;
+import xy177.farmersfuturedelight.common.worldgen.FFDFeature;
 
 public final class BlockSculkVein extends Block {
     private static final EnumFacing[] FACES = EnumFacing.VALUES;
@@ -122,14 +123,37 @@ public final class BlockSculkVein extends Block {
     public static boolean growFace(World world, BlockPos pos, EnumFacing face, boolean replacePlants) {
         if (!world.isBlockLoaded(pos, false) || !world.isBlockLoaded(pos.offset(face), false)) return false;
         IBlockState old = world.getBlockState(pos);
+        IBlockState next = grownFace(world, pos, face, replacePlants, old);
+        return next != null && world.setBlockState(pos, next, 3);
+    }
+
+    @Nullable
+    public static IBlockState grownFace(IBlockAccess world, BlockPos pos, EnumFacing face, boolean replacePlants,
+                                       IBlockState old) {
         int mask = mask(old);
-        if ((mask & bit(face)) != 0 || !hasSupport(world, pos, face)) return false;
+        if ((mask & bit(face)) != 0 || !hasSupport(world, pos, face)) return null;
         boolean vein = old.getBlock() instanceof BlockSculkVein;
         boolean source = isSourceWater(old);
         if (!vein && !source && old.getMaterial() != Material.AIR
                 && (!replacePlants || old.getMaterial().isLiquid() || old.getMaterial() == Material.FIRE
-                || WaterloggedBlockApi.isWaterlogged(world, pos) || !old.getBlock().isReplaceable(world, pos))) return false;
-        return world.setBlockState(pos, stateFor(mask | bit(face), source || vein && WaterloggedBlockApi.isWaterlogged(world, pos)), 3);
+                || wet(world, pos, old) || !old.getBlock().isReplaceable(world, pos))) return null;
+        return stateFor(mask | bit(face), source || vein && wet(world, pos, old));
+    }
+
+    private static boolean wet(IBlockAccess area, BlockPos pos, IBlockState state) {
+        return area instanceof FFDFeature.View
+                ? ((FFDFeature.View) area).hasFluid(pos.getX(), pos.getY(), pos.getZ())
+                : WaterloggedBlockApi.isWaterlogged(area, pos, state);
+    }
+
+    public static int supportedMask(IBlockAccess area, BlockPos pos, int mask) {
+        for (EnumFacing face : FACES) {
+            int bit = bit(face);
+            if ((mask & bit) == 0) continue;
+            if (area instanceof World && !((World) area).isBlockLoaded(pos.offset(face))) continue;
+            if (!hasSupport(area, pos, face)) mask &= ~bit;
+        }
+        return mask;
     }
 
     @Override
@@ -173,12 +197,7 @@ public final class BlockSculkVein extends Block {
     public void neighborChanged(IBlockState state, World world, BlockPos pos, Block block, BlockPos fromPos) {
         if (world.isRemote) return;
         int mask = mask(state);
-        int valid = mask;
-        for (EnumFacing face : FACES) {
-            if ((mask & bit(face)) != 0 && world.isBlockLoaded(pos.offset(face)) && !hasSupport(world, pos, face)) {
-                valid &= ~bit(face);
-            }
-        }
+        int valid = supportedMask(world, pos, mask);
         if (valid == 0) WaterloggedBlockApi.restoreFluid(world, pos, state, 3);
         else if (valid != mask) world.setBlockState(pos, stateFor(valid, WaterloggedBlockApi.isWaterlogged(world, pos)), 3);
         Block current = world.getBlockState(pos).getBlock();

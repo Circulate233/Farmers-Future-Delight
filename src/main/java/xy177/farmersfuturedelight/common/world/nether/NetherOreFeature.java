@@ -122,7 +122,7 @@ final class NetherOreFeature implements Feature {
             if (states.get(index) == null || !targets.get(index).contains(current)) continue;
             if (discard > 0 && (discard >= 1 || random.nextFloat() < discard)) {
                 boolean exposed = false;
-                for (EnumFacing direction : EnumFacing.values()) if (context.get(pos.offset(direction)).getMaterial() == Material.AIR) { exposed = true; break; }
+                for (EnumFacing direction : EnumFacing.VALUES) if (context.get(pos.offset(direction)).getMaterial() == Material.AIR) { exposed = true; break; }
                 if (exposed) continue;
             }
             context.set(pos, states.get(index));

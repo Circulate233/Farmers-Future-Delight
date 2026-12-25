@@ -3,9 +3,15 @@ package xy177.farmersfuturedelight.common.worldgen;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDoublePlant;
 import net.minecraft.block.BlockLiquid;
+import net.minecraft.block.BlockPumpkin;
+import net.minecraft.block.BlockSnow;
+import net.minecraft.block.state.BlockFaceShape;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
@@ -54,113 +60,139 @@ public final class WorldGenModernMountainBiomes {
     }
 
     public void generateMeadow(World world, Random random, int chunkX, int chunkZ) {
+        generateMeadow(world, random, chunkX, chunkZ, null);
+    }
+
+    private void generateMeadow(IBlockAccess area, Random random, int chunkX, int chunkZ,
+                                BeeNestTreeGeneration.Settings hiveSettings) {
         int startX = chunkX << 4;
         int startZ = chunkZ << 4;
         double noise = biomeInfoNoise.getValue(startX / 200.0D, startZ / 200.0D);
 
         if (noise > -0.8D && random.nextInt(32) < 7) {
-            generatePlantPatch(world, random, startX, startZ, 96, 7, 3,
+            generatePlantPatch(area, random, startX, startZ, 96, 7, 3,
                     FFDVerticalBiome.MEADOW, Blocks.DOUBLE_PLANT.getStateFromMeta(2));
         }
 
         int grassGroups = noise < -0.8D ? 5 : 10;
         for (int group = 0; group < grassGroups; group++) {
-            generatePlantPatch(world, random, startX, startZ, 16, 7, 3,
+            generatePlantPatch(area, random, startX, startZ, 16, 7, 3,
                     FFDVerticalBiome.MEADOW, Blocks.TALLGRASS.getStateFromMeta(1));
         }
 
         int flowerX = startX + random.nextInt(16);
         int flowerZ = startZ + random.nextInt(16);
-        BlockPos flowerOrigin = surfacePosition(world, flowerX, flowerZ);
+        BlockPos flowerOrigin = surfacePosition(area, flowerX, flowerZ);
         for (int attempt = 0; attempt < 96; attempt++) {
             BlockPos pos = flowerOrigin.add(triangle(random, 6), triangle(random, 2),
                     triangle(random, 6));
             if (isInChunk(pos, chunkX, chunkZ)) {
-                placeMeadowPlant(world, pos);
+                placeMeadowPlant(area, pos);
             }
         }
 
         if (random.nextInt(100) == 0) {
             int treeX = startX + 4 + random.nextInt(8);
             int treeZ = startZ + 4 + random.nextInt(8);
-            BlockPos treePos = surfacePosition(world, treeX, treeZ);
-            if (isSurfaceBiome(world, treePos, FFDVerticalBiome.MEADOW)
-                    && canGrowTreeOn(world.getBlockState(treePos.down()))) {
-                IBlockState snow = removeSnowLayer(world, treePos);
-                WorldGenerator tree = random.nextBoolean()
-                        ? new WorldGenBigTree(false) : new WorldGenBirchTree(false, true);
-                if (!BeeNestTreeGeneration.generate(tree, world, random, treePos, 1.0F)) {
-                    restoreSnowLayer(world, treePos, snow);
+            BlockPos treePos = surfacePosition(area, treeX, treeZ);
+            if (surfaceBiome(area, treePos.down()) == FFDVerticalBiome.MEADOW
+                    && canGrowTreeOn(area.getBlockState(treePos.down()))) {
+                IBlockState snow = removeSnowLayer(area, treePos);
+                boolean oak = random.nextBoolean();
+                boolean grown;
+                if (area instanceof World) {
+                    WorldGenerator tree = oak ? new WorldGenBigTree(false) : new WorldGenBirchTree(false, true);
+                    grown = BeeNestTreeGeneration.generate(tree, (World) area, random, treePos, 1.0F);
+                } else {
+                    grown = BeeNestTreeGeneration.generatePrivate(oak ? MountainTrees::largeOak : MountainTrees::birch,
+                            (FFDFeature.Editor) area, random, treePos, 1.0F, hiveSettings);
                 }
+                if (!grown) restoreSnowLayer(area, treePos, snow);
             }
         }
     }
 
     public void generateGrove(World world, Random random, int chunkX, int chunkZ) {
+        generateGrove(world, random, chunkX, chunkZ, FFDItems.effectiveBlock(FFDBlocks.POWDER_SNOW), Blocks.PUMPKIN);
+    }
+
+    private void generateGrove(IBlockAccess area, Random random, int chunkX, int chunkZ, Block powderSnow, Block pumpkin) {
         int startX = chunkX << 4;
         int startZ = chunkZ << 4;
         int treeCount = 10 + (random.nextInt(10) == 0 ? 1 : 0);
         for (int attempt = 0; attempt < treeCount; attempt++) {
             int x = startX + 4 + random.nextInt(8);
             int z = startZ + 4 + random.nextInt(8);
-            BlockPos treePos = surfacePosition(world, x, z);
-            if (!isSurfaceBiome(world, treePos, FFDVerticalBiome.GROVE)) {
+            BlockPos treePos = surfacePosition(area, x, z);
+            if (surfaceBiome(area, treePos.down()) != FFDVerticalBiome.GROVE) {
                 continue;
             }
-            IBlockState surface = world.getBlockState(treePos.down());
-            if (!isSnowSurface(surface)) {
+            IBlockState surface = area.getBlockState(treePos.down());
+            if (!isSnowSurface(surface, powderSnow)) {
                 continue;
             }
 
-            IBlockState snow = removeSnowLayer(world, treePos);
-            world.setBlockState(treePos.down(), Blocks.DIRT.getDefaultState(), WORLDGEN_FLAGS);
-            WorldGenerator tree = random.nextInt(3) == 0
-                    ? new WorldGenTaiga2(false) : new WorldGenTaiga1();
-            if (!tree.generate(world, random, treePos)) {
-                world.setBlockState(treePos.down(), surface, WORLDGEN_FLAGS);
-                restoreSnowLayer(world, treePos, snow);
+            IBlockState snow = removeSnowLayer(area, treePos);
+            FFDFeatureAccess.set(area, treePos.down(), Blocks.DIRT.getDefaultState(), WORLDGEN_FLAGS);
+            boolean tallCanopy = random.nextInt(3) == 0;
+            boolean grown;
+            if (area instanceof World) {
+                WorldGenerator tree = tallCanopy ? new WorldGenTaiga2(false) : new WorldGenTaiga1();
+                grown = tree.generate((World) area, random, treePos);
+            } else {
+                grown = MountainTrees.spruce((FFDFeature.Editor) area, random, treePos, tallCanopy);
+            }
+            if (!grown) {
+                FFDFeatureAccess.set(area, treePos.down(), surface, WORLDGEN_FLAGS);
+                restoreSnowLayer(area, treePos, snow);
             }
         }
 
         if (random.nextInt(300) == 0) {
             int x = startX + random.nextInt(16);
             int z = startZ + random.nextInt(16);
-            BlockPos pos = surfacePosition(world, x, z);
-            FFDVerticalBiome biome = surfaceBiome(world, pos.down());
+            BlockPos pos = surfacePosition(area, x, z);
+            FFDVerticalBiome biome = surfaceBiome(area, pos.down());
             if ((biome == FFDVerticalBiome.GROVE || biome == FFDVerticalBiome.SNOWY_SLOPES)
-                    && world.getBlockState(pos.down()).getBlock() == Blocks.GRASS) {
-                new WorldGenPumpkin().generate(world, random, pos);
+                    && area.getBlockState(pos.down()).getBlock() == Blocks.GRASS) {
+                if (area instanceof World) new WorldGenPumpkin().generate((World) area, random, pos);
+                else placePumpkins((FFDFeature.Editor) area, random, pos, pumpkin);
             }
         }
     }
 
     public void freezeTopLayer(World world, int chunkX, int chunkZ) {
+        freezeTopLayer((IBlockAccess) world, chunkX, chunkZ);
+    }
+
+    private void freezeTopLayer(IBlockAccess area, int chunkX, int chunkZ) {
         int startX = chunkX << 4;
         int startZ = chunkZ << 4;
         for (int offsetX = 0; offsetX < 16; offsetX++) {
             for (int offsetZ = 0; offsetZ < 16; offsetZ++) {
-                BlockPos top = surfacePosition(world, startX + offsetX, startZ + offsetZ);
+                BlockPos top = surfacePosition(area, startX + offsetX, startZ + offsetZ);
                 BlockPos surface = top.down();
-                FFDVerticalBiome biome = surfaceBiome(world, surface);
+                FFDVerticalBiome biome = surfaceBiome(area, surface);
                 if (!biome.isMountain()) {
                     continue;
                 }
 
-                IBlockState state = world.getBlockState(surface);
+                IBlockState state = area.getBlockState(surface);
                 if (temperatureAt(biome, top) >= 0.15D) {
-                    clearSnowLayer(world, top);
+                    if (area.getBlockState(top).getBlock() == Blocks.SNOW_LAYER) {
+                        FFDFeatureAccess.set(area, top, Blocks.AIR.getDefaultState(), WORLDGEN_FLAGS);
+                    }
                     if (state.getBlock() == Blocks.ICE) {
-                        world.setBlockState(surface, Blocks.WATER.getDefaultState(),
-                                WORLDGEN_FLAGS);
+                        FFDFeatureAccess.set(area, surface, Blocks.WATER.getDefaultState(), WORLDGEN_FLAGS);
                     }
                     continue;
                 }
                 if (state.getBlock() == Blocks.WATER
                         && state.getValue(BlockLiquid.LEVEL) == 0) {
-                    world.setBlockState(surface, Blocks.ICE.getDefaultState(), WORLDGEN_FLAGS);
+                    FFDFeatureAccess.set(area, surface, Blocks.ICE.getDefaultState(), WORLDGEN_FLAGS);
                 }
-                if (world.isAirBlock(top) && Blocks.SNOW_LAYER.canPlaceBlockAt(world, top)) {
-                    world.setBlockState(top, Blocks.SNOW_LAYER.getDefaultState(), WORLDGEN_FLAGS);
+                if (area.isAirBlock(top) && canPlaceSnow(area, top)) {
+                    FFDFeatureAccess.set(area, top, Blocks.SNOW_LAYER.getDefaultState(), WORLDGEN_FLAGS);
                 }
             }
         }
@@ -169,21 +201,31 @@ public final class WorldGenModernMountainBiomes {
     public void generatePlantPatch(World world, Random random, int startX, int startZ,
                                     int attempts, int horizontalOffset, int verticalOffset,
                                     FFDVerticalBiome biome, IBlockState plant) {
+        generatePlantPatch((IBlockAccess) world, random, startX, startZ, attempts, horizontalOffset, verticalOffset, biome, plant);
+    }
+
+    private void generatePlantPatch(IBlockAccess area, Random random, int startX, int startZ,
+                                    int attempts, int horizontalOffset, int verticalOffset,
+                                    FFDVerticalBiome biome, IBlockState plant) {
         int originX = startX + random.nextInt(16);
         int originZ = startZ + random.nextInt(16);
-        BlockPos origin = surfacePosition(world, originX, originZ);
+        BlockPos origin = surfacePosition(area, originX, originZ);
         for (int attempt = 0; attempt < attempts; attempt++) {
             BlockPos pos = origin.add(triangle(random, horizontalOffset),
                     triangle(random, verticalOffset), triangle(random, horizontalOffset));
             if (isInChunk(pos, startX >> 4, startZ >> 4)
-                    && isSurfaceBiome(world, pos, biome)) {
-                placePlant(world, pos, plant);
+                    && surfaceBiome(area, pos.down()) == biome) {
+                placePlant(area, pos, plant);
             }
         }
     }
 
     public void placeMeadowPlant(World world, BlockPos pos) {
-        if (!isSurfaceBiome(world, pos, FFDVerticalBiome.MEADOW)) {
+        placeMeadowPlant((IBlockAccess) world, pos);
+    }
+
+    private void placeMeadowPlant(IBlockAccess area, BlockPos pos) {
+        if (surfaceBiome(area, pos.down()) != FFDVerticalBiome.MEADOW) {
             return;
         }
         double noise = meadowFlowerNoise.getValue(pos.getX() / 8.0D, pos.getZ() / 8.0D);
@@ -212,31 +254,44 @@ public final class WorldGenModernMountainBiomes {
                 state = Blocks.TALLGRASS.getStateFromMeta(1);
                 break;
         }
-        placePlant(world, pos, state);
+        placePlant(area, pos, state);
     }
 
     public static void placePlant(World world, BlockPos pos, IBlockState state) {
-        IBlockState replaced = world.getBlockState(pos);
-        if (!world.isAirBlock(pos) && replaced.getBlock() != Blocks.SNOW_LAYER
-                || !canSupportPlant(world.getBlockState(pos.down()))) {
+        placePlant((IBlockAccess) world, pos, state);
+    }
+
+    private static void placePlant(IBlockAccess area, BlockPos pos, IBlockState state) {
+        IBlockState replaced = area.getBlockState(pos);
+        if (!area.isAirBlock(pos) && replaced.getBlock() != Blocks.SNOW_LAYER
+                || !canSupportPlant(area.getBlockState(pos.down()))) {
             return;
         }
-        IBlockState snow = removeSnowLayer(world, pos);
-        if (!state.getBlock().canPlaceBlockAt(world, pos)) {
-            restoreSnowLayer(world, pos, snow);
+        IBlockState snow = removeSnowLayer(area, pos);
+        boolean allowed = area instanceof World ? state.getBlock().canPlaceBlockAt((World) area, pos)
+                : area.getBlockState(pos).getBlock().isReplaceable(area, pos) && FFDFeatureAccess.supports(area, pos, state);
+        if (!allowed) {
+            restoreSnowLayer(area, pos, snow);
             return;
         }
         if (state.getBlock() == Blocks.DOUBLE_PLANT) {
-            if (!world.isAirBlock(pos.up())) {
-                restoreSnowLayer(world, pos, snow);
+            if (!area.isAirBlock(pos.up())) {
+                restoreSnowLayer(area, pos, snow);
                 return;
             }
-            Blocks.DOUBLE_PLANT.placeAt(world, pos, BlockDoublePlant.EnumPlantType.GRASS,
-                    WORLDGEN_FLAGS);
+            if (area instanceof World) {
+                Blocks.DOUBLE_PLANT.placeAt((World) area, pos, BlockDoublePlant.EnumPlantType.GRASS, WORLDGEN_FLAGS);
+            } else {
+                IBlockState base = Blocks.DOUBLE_PLANT.getDefaultState();
+                FFDFeatureAccess.set(area, pos, base.withProperty(BlockDoublePlant.HALF, BlockDoublePlant.EnumBlockHalf.LOWER)
+                        .withProperty(BlockDoublePlant.VARIANT, BlockDoublePlant.EnumPlantType.GRASS), WORLDGEN_FLAGS);
+                FFDFeatureAccess.set(area, pos.up(), base.withProperty(BlockDoublePlant.HALF,
+                        BlockDoublePlant.EnumBlockHalf.UPPER), WORLDGEN_FLAGS);
+            }
             return;
         }
-        if (!world.setBlockState(pos, state, WORLDGEN_FLAGS)) {
-            restoreSnowLayer(world, pos, snow);
+        if (!FFDFeatureAccess.set(area, pos, state, WORLDGEN_FLAGS)) {
+            restoreSnowLayer(area, pos, snow);
         }
     }
 
@@ -255,24 +310,34 @@ public final class WorldGenModernMountainBiomes {
     }
 
     public static IBlockState removeSnowLayer(World world, BlockPos pos) {
-        IBlockState state = world.getBlockState(pos);
+        return removeSnowLayer((IBlockAccess) world, pos);
+    }
+
+    private static IBlockState removeSnowLayer(IBlockAccess area, BlockPos pos) {
+        IBlockState state = area.getBlockState(pos);
         if (state.getBlock() == Blocks.SNOW_LAYER
-                && world.setBlockState(pos, Blocks.AIR.getDefaultState(), WORLDGEN_FLAGS)) {
+                && FFDFeatureAccess.set(area, pos, Blocks.AIR.getDefaultState(), WORLDGEN_FLAGS)) {
             return state;
         }
         return null;
     }
 
     public static void restoreSnowLayer(World world, BlockPos pos, IBlockState state) {
-        if (state != null && world.isAirBlock(pos)) {
-            world.setBlockState(pos, state, WORLDGEN_FLAGS);
+        restoreSnowLayer((IBlockAccess) world, pos, state);
+    }
+
+    private static void restoreSnowLayer(IBlockAccess area, BlockPos pos, IBlockState state) {
+        if (state != null && area.isAirBlock(pos)) {
+            FFDFeatureAccess.set(area, pos, state, WORLDGEN_FLAGS);
         }
     }
 
     public static boolean isSnowSurface(IBlockState state) {
-        Block powderSnow = FFDItems.effectiveBlock(FFDBlocks.POWDER_SNOW);
-        return state.getBlock() == Blocks.SNOW
-                || powderSnow != null && state.getBlock() == powderSnow;
+        return isSnowSurface(state, FFDItems.effectiveBlock(FFDBlocks.POWDER_SNOW));
+    }
+
+    private static boolean isSnowSurface(IBlockState state, Block powderSnow) {
+        return state.getBlock() == Blocks.SNOW || state.getBlock() == powderSnow;
     }
 
     public static boolean isSurfaceBiome(World world, BlockPos airPos, FFDVerticalBiome biome) {
@@ -280,19 +345,76 @@ public final class WorldGenModernMountainBiomes {
     }
 
     public static FFDVerticalBiome surfaceBiome(World world, BlockPos pos) {
-        FFDVerticalBiome sampled = FFDVerticalBiomeManager.getBiome(world, pos);
+        return surfaceBiome((IBlockAccess) world, pos);
+    }
+
+    private static FFDVerticalBiome surfaceBiome(IBlockAccess area, BlockPos pos) {
+        FFDVerticalBiome sampled = area instanceof World ? FFDVerticalBiomeManager.getBiome((World) area, pos)
+                : ((FFDFeature.View) area).verticalBiome(pos.getX(), pos.getY(), pos.getZ());
         if (!sampled.isMountain()) {
             return sampled;
         }
-        Biome legacyBiome = world.getBiome(pos);
+        Biome legacyBiome = FFDFeatureAccess.biome(area, pos);
         return FFDVerticalBiome.adaptSurface(sampled, legacyBiome, pos);
     }
 
     public static BlockPos surfacePosition(World world, int x, int z) {
-        int y = FFDHeightHooks.getWorldHeight(world, x, z);
-        y = Math.max(FFDHeightHooks.minY(world) + 1,
-                Math.min(FFDHeightHooks.maxYExclusive(world) - 1, y));
+        return surfacePosition((IBlockAccess) world, x, z);
+    }
+
+    private static BlockPos surfacePosition(IBlockAccess area, int x, int z) {
+        int y = area instanceof World ? FFDHeightHooks.getWorldHeight((World) area, x, z)
+                : FFDTerrainFeatures.opacityHeight((FFDFeature.View) area, x, z);
+        y = Math.max(FFDFeatureAccess.minY(area) + 1, Math.min(FFDFeatureAccess.maxY(area) - 1, y));
         return new BlockPos(x, y, z);
+    }
+
+    boolean planCanopy(FFDFeature.View source, FFDFeature.Plan plan, int ordinal, Block powderSnow, Block pumpkin,
+                       BeeNestTreeGeneration.Settings hiveSettings) {
+        int x = source.chunkX(), z = source.chunkZ();
+        Random random = chunkRandom(x, z);
+        FFDFeatureBuffer area = new FFDFeatureBuffer(source);
+        generateMeadow(area, random, x, z, hiveSettings);
+        generateGrove(area, random, x, z, powderSnow, pumpkin);
+        if (area.isEmpty()) return false;
+        area.emitNet(plan, plan.atomic(ordinal));
+        return true;
+    }
+
+    boolean planCover(FFDFeature.View source, FFDFeature.Plan plan, int ordinal) {
+        FFDFeatureBuffer area = new FFDFeatureBuffer(source);
+        freezeTopLayer(area, source.chunkX(), source.chunkZ());
+        if (area.isEmpty()) return false;
+        area.emit(plan, plan.compose(ordinal));
+        return true;
+    }
+
+    private static boolean canPlaceSnow(IBlockAccess area, BlockPos pos) {
+        if (area instanceof World) return Blocks.SNOW_LAYER.canPlaceBlockAt((World) area, pos);
+        BlockPos ground = pos.down();
+        IBlockState support = area.getBlockState(ground);
+        Block block = support.getBlock();
+        return block != Blocks.ICE && block != Blocks.PACKED_ICE && block != Blocks.BARRIER
+                && (support.getBlockFaceShape(area, ground, EnumFacing.UP) == BlockFaceShape.SOLID
+                || block.isLeaves(support, area, ground)
+                || block == Blocks.SNOW_LAYER && support.getValue(BlockSnow.LAYERS) == 8);
+    }
+
+    private static void placePumpkins(FFDFeature.Editor area, Random random, BlockPos origin, Block pumpkin) {
+        for (int attempt = 0; attempt < 64; attempt++) {
+            BlockPos pos = origin.add(random.nextInt(8) - random.nextInt(8), random.nextInt(4) - random.nextInt(4),
+                    random.nextInt(8) - random.nextInt(8));
+            BlockPos ground = pos.down();
+            if (!area.isAirBlock(pos) || area.getBlockState(ground).getBlock() != Blocks.GRASS
+                    || !area.getBlockState(pos).getBlock().isReplaceable(area, pos)
+                    || !area.isSideSolid(ground, EnumFacing.UP, true)) continue;
+            EnumFacing facing = EnumFacing.Plane.HORIZONTAL.random(random);
+            IBlockState state = pumpkin.getDefaultState();
+            if (pumpkin == Blocks.PUMPKIN) state = state.withProperty(BlockPumpkin.FACING, facing);
+            if (FFDFeatureAccess.set(area, pos, state, 2) && pumpkin == Blocks.PUMPKIN) {
+                area.effect(FFDTerrainFeatures.PUMPKIN_PLACED, pos, new NBTTagCompound());
+            }
+        }
     }
 
     public Random chunkRandom(int chunkX, int chunkZ) {
